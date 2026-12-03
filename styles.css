@@ -1168,3 +1168,25 @@ table.ag tr.ag-food td { padding-top: 1px; padding-bottom: 1px; border-top: 0; f
 
 /* v42: guests without an e-mail after "Kopier e-poster" */
 .gm-miss { margin: 8px 0; padding: 8px 10px; border-radius: var(--r-s); background: var(--now); border: 1px solid var(--line); font-size: 13.5px; line-height: 1.5; }
+
+/* v44: year buttons on an activity, and a past year on Oversikt that isn't marked as gjennomført */
+.yr-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 16px; }
+.yr { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 1px; min-width: 76px; padding: 7px 14px; border: 1px solid var(--line); border-radius: var(--r-s); background: var(--card); color: var(--text); font: inherit; cursor: pointer; text-align: left; }
+.yr b { font-size: 16px; } .yr small { font-size: 12px; color: var(--muted); }
+.yr:hover { border-color: var(--accent); }
+.yr.done b { color: var(--done); }
+.yr.off { opacity: .6; } .yr.off b { text-decoration: line-through; }
+.yr.next { border: 2px solid var(--accent); padding: 6px 13px; }
+.yr-v { margin-left: 6px; font-size: 13px; }
+.sc.sc-past { border-style: dashed; border-color: var(--accent); }
+.sc.sc-past .sk { color: var(--accent); }
+/* v44: Etterarbeid */
+.ea-steps { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 14px; padding: 6px 0; }
+@media (min-width: 821px) { .ea-steps { position: sticky; top: 52px; z-index: 5; background: var(--page); } }
+.ea-steps a { font-size: 13px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--text); text-decoration: none; }
+.ea-steps a:hover { border-color: var(--accent); }
+.ea-sec { scroll-margin-top: 140px; }
+.ea-next { margin: -6px 0 22px; padding: 10px 14px; border: 1px dashed var(--accent); border-radius: var(--r); background: var(--now); display: grid; gap: 8px; justify-items: start; }
+.ea-note { width: 100%; } .ea-note textarea { min-height: 64px; }
+.ea-steps a.on { background: color-mix(in srgb, var(--done) 14%, var(--card)); border-color: var(--done); color: var(--done); font-weight: 600; }
+.ea-next.on { border-style: solid; border-color: var(--done); background: color-mix(in srgb, var(--done) 8%, var(--card)); }

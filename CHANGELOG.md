@@ -3,6 +3,22 @@
 All notable changes to SPARK-tracker, newest first. Dates are when the version was built.
 "Page" = the files in this repository; "back end" = `Kode.gs` in Apps Script.
 
+## v44 – 3 December 2026 (page + back end)
+
+### Added
+- **Etterarbeid** (the review after an activity year), opened from the year page, or from its card on Oversikt. It goes through the year step by step: **Oppgaver som gjenstår** (the open tasks, tick them or add new ones with + Ny oppgave), then every panel on the year page as it is, then **Generelt**. Each step has a **"Til neste år"** box and **Merk som gjennomgått**. The step buttons at the top turn green. The task step turns green by itself when all the year's tasks are done.
+- A note is saved as an Erfaring pinned to its panel when the step is marked, and shows on that panel on next year's page. Sjekklister has **"Bruk sjekklistene fra <år> som mal"**; Panelet has **Vurder panelet**. **Åpne igjen** turns a step back.
+- When every step is green, the year becomes **ferdig**.
+- **Year buttons** at the top of an activity page: one per year (all versions), year in bold and the date small; ✓ = held, the next year has an orange border.
+
+### Changed
+- **Oversikt:** a year that has happened stays as an **Etterarbeid** card ("N steg igjen · N oppgaver ikke ferdig") until every Etterarbeid step is green. Years marked by hand before (gjennomført/ferdig without Etterarbeid) stay done.
+- The year page's **Merk som gjennomført** is replaced by **Etterarbeid** (shown once the date has passed). Status can also be set to **ferdig** in Rediger.
+- The **År** table on the activity page is gone (the info is on each year's page).
+
+### Back end (Kode.gs)
+- New column `Runder.etterarbeid` (run `setup` once). The daily run marks a planned year **gjennomført** the morning after its date (a process: after its end date) with `etterarbeid` '{}'. No more "Notater til neste gang" task when a year is held.
+
 ## v43 – 25 November 2026 (page only)
 
 ### Fixed

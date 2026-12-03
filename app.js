@@ -286,7 +286,7 @@
       innboks: d.Innboks.filter(function (i) { return i.sortert !== 'ja'; }).length,
       sokere: d.Søkere.filter(function (s) { return s.status === 'Aktiv' || !s.status; }).length
     };
-    var cur = (state.view === 'prosjekt' || state.view === 'tidslinje') ? 'prosjekter' : state.view === 'uke' ? 'oppgaver' : state.view === 'person' ? 'personer' : (state.view === 'serie' || state.view === 'runde' || state.view === 'rundeoppg') ? 'hendelser' : state.view === 'arbeidsflyt' ? 'progress' : state.view;
+    var cur = (state.view === 'prosjekt' || state.view === 'tidslinje') ? 'prosjekter' : state.view === 'uke' ? 'oppgaver' : state.view === 'person' ? 'personer' : (state.view === 'serie' || state.view === 'runde' || state.view === 'rundeoppg' || state.view === 'etterarbeid') ? 'hendelser' : state.view === 'arbeidsflyt' ? 'progress' : state.view;
     function link(n) {
       var c = counts[n[0]] ? '<span class="count">' + counts[n[0]] + '</span>' : '';
       return '<a class="nav' + (cur === n[0] ? ' on' : '') + '" href="#' + n[0] + '">' + n[1] + c + '</a>';
@@ -335,7 +335,7 @@
     renderNav();
     var pages = { oversikt: pageOverview, oppgaver: pageTasks, prosjekter: pageProjects, prosjekt: pageProject, sokere: pageApplicants, progress: pageProgress, innboks: pageInbox, innstillinger: pageSettings,
       fase: pagePhase, maned: pageMonth, kalender: pageCalendar, hendelser: pageEvents, serie: pageSeries, runde: pageRun, gjennomgang: pageReview, uke: pageWeek, status: pageProjects, kunnskap: pageKnowledge, sok: pageSearch,
-      tidslinje: pageTimeline, arbeidsflyt: pageWorkflow, statistikk: pageStats, budsjett: pageBudget, maler: pageTemplates, frister: pageDeadlines, rundeoppg: pageRunTasks, personer: pagePeople, person: pagePerson };
+      tidslinje: pageTimeline, arbeidsflyt: pageWorkflow, statistikk: pageStats, budsjett: pageBudget, maler: pageTemplates, frister: pageDeadlines, rundeoppg: pageRunTasks, etterarbeid: pageAfterwork, personer: pagePeople, person: pagePerson };
     state.dmc = {};   // v19: delmål per year, worked out again for each drawing
     var keep = state.keepScroll ? window.scrollY : 0; state.keepScroll = false;
     ($('main').innerHTML = (pages[state.view] || pageOverview)());
@@ -1707,7 +1707,7 @@
       var cur = runs.filter(function (r) { return r.arkivert !== 'ja'; }).sort(function (a, b) { return (a.dato || '') < (b.dato || '') ? 1 : -1; })[0];
       var missing = s.obligatorisk === 'ja' ? active.filter(function (p) { return !attendedSeries(p.id, s); }).length : null;
       return '<tr class="click" data-go="serie/' + esc(s.id) + '"><td class="strong">' + esc(s.navn) + (Number(s.versjon) > 1 ? ' <span class="ph">v' + esc(s.versjon) + '</span>' : '') + '</td><td>' + esc(TYPE_NAMES[s.type] || s.type) + '</td>' +
-        '<td>' + (cur ? esc(cur.aar) + (cur.dato ? ', ' + esc(fmtDate(cur.dato)) : '') + ' <span class="chip ' + (cur.status === 'gjennomført' ? 'c-done' : 'c-info') + '">' + esc(cur.status || 'planlagt') + '</span>' : '<span class="empty">Ikke planlagt</span>') + '</td>' +
+        '<td>' + (cur ? esc(cur.aar) + (cur.dato ? ', ' + esc(fmtDate(cur.dato)) : '') + ' <span class="chip ' + (runHeld(cur) ? 'c-done' : 'c-info') + '">' + esc(cur.status || 'planlagt') + '</span>' : '<span class="empty">Ikke planlagt</span>') + '</td>' +
         '<td>' + (missing == null ? '–' : missing ? '<span class="chip c-prog">' + missing + ' mangler</span>' : '<span class="chip c-done">Alle har vært med</span>') + '</td></tr>';
     };
     var arr = list.filter(function (s) { return artOf(s) === 'arrangement'; }), pro = list.filter(function (s) { return artOf(s) === 'prosess'; });
@@ -1766,6 +1766,21 @@
 
 
   // ---- Page: one event series --------------------------------------------------------
+  // v44: one button per year at the top of an activity, from every version of it, newest first.
+  // Year in bold, the date small under it; ✓ = gjennomført, the next coming year is highlighted.
+  function seriesYears(s, versions) {
+    var root = seriesRoot(s), t = today();
+    var runs = state.d.Runder.filter(function (r) { var x = byId('Serier', r.serie_id); return x && seriesRoot(x) === root; })
+      .sort(function (a, b) { return (b.aar + (b.dato || '9')) < (a.aar + (a.dato || '9')) ? -1 : 1; });
+    var open = runs.filter(function (r) { return !runHeld(r) && r.status !== 'avlyst'; });
+    var next = open.filter(function (r) { return !r.dato || r.dato >= t; }).sort(function (a, b) { return (a.dato || '9') < (b.dato || '9') ? -1 : 1; })[0];
+    var btns = runs.map(function (r) {
+      var cls = runHeld(r) ? ' done' : r.status === 'avlyst' ? ' off' : '';
+      return '<button type="button" class="yr' + cls + (next && r.id === next.id ? ' next' : '') + '" data-go="runde/' + esc(r.id) + '"><b>' + esc(r.aar) + (runHeld(r) ? ' ✓' : '') + '</b><small>' + (r.status === 'avlyst' ? 'avlyst' : r.dato ? esc(fmtDate(r.dato)) : 'ingen dato') + '</small></button>';
+    }).join('');
+    return '<div class="yr-row">' + (btns || '<span class="empty">Ikke planlagt ennå. Klikk «Nytt år».</span>') +
+      (versions.length ? '<span class="yr-v empty">Andre versjoner: ' + versions.map(function (v) { return '<button class="plink" data-go="serie/' + esc(v.id) + '">v' + esc(v.versjon) + '</button>'; }).join(', ') + '</span>' : '') + '</div>';
+  }
   function pageSeries() {
     var d = state.d, s = byId('Serier', state.param);
     if (!s) return head('Fant ikke arrangementet') + '<a href="#hendelser">Tilbake</a>';
@@ -1781,6 +1796,7 @@
     return '<div class="top"><div class="ptitle"><div class="short"><a href="#hendelser">Aktiviteter</a> / ' + esc(TYPE_NAMES[s.type] || s.type) + '</div><h1>' + esc(s.navn) + '</h1>' +
         '<div class="sub">Versjon ' + esc(s.versjon || 1) + (s.status === 'arkivert' ? ' · <span class="chip c-na">arkivert</span>' : '') + (s.obligatorisk === 'ja' ? ' · obligatorisk' : '') + (s.guide ? ' · <a href="' + esc(safeUrl(s.guide)) + '" target="_blank" rel="noopener noreferrer">Egen veiledning</a>' : '') + '</div></div>' +
         '<div class="tools">' + tools + '</div></div>' +
+      seriesYears(s, versions) +   // v44
       '<section class="panel"><h2>Generell info</h2>' + (s.beskrivelse ? '<p class="pre">' + esc(s.beskrivelse) + '</p>' : '<div class="empty">Ingen beskrivelse ennå. Klikk Rediger.</div>') +
         expHtml(s, '') +
         (related.length ? '<p>Knyttet til: ' + related.map(function (r) { return '<button class="plink" data-go="serie/' + esc(r.id) + '">' + esc(r.navn) + '</button>'; }).join(', ') + '</p>' : '') +
@@ -1790,9 +1806,7 @@
       (artOf(s) !== 'prosess' || agendasOf(s).length ? agendaPanel(s, cur[0] || null) : '') +
       (artOf(s) !== 'prosess' ? seriesMatPanel(s) : '') +
       '<div class="cols">' +
-        '<section class="panel"><h2>År</h2>' + (cur.length ? '<div class="tablewrap"><table class="t"><tr><th>År</th><th>Dato</th><th>Sted</th><th>Status</th><th>Deltok</th></tr>' + cur.map(runRow).join('') + '</table></div>' : '<div class="empty">Ikke planlagt i år ennå. Klikk «Nytt år».</div>') +
-          (old.length ? '<details><summary class="group-h">Tidligere år (' + old.length + ')</summary><div class="tablewrap"><table class="t">' + old.map(runRow).join('') + '</table></div></details>' : '') +
-          (versions.length ? '<p class="empty">Andre versjoner: ' + versions.map(function (v) { return '<button class="plink" data-go="serie/' + esc(v.id) + '">v' + esc(v.versjon) + '</button>'; }).join(', ') + '</p>' : '') + '</section>' +
+        // v44: the År table is gone; the years are buttons at the top (seriesYears)
         (s.obligatorisk === 'ja' ? '<section class="panel"><h2>Har de aktive prosjektene vært med?</h2>' + active.map(function (p) {
           var ok = attendedSeries(p.id, s);
           return '<div class="task"><span></span><div class="t" data-go="prosjekt/' + esc(p.id) + '"><div class="tt">' + esc(p.kortnavn) + '</div><div class="meta"><span class="ph">' + esc(p.fase) + '</span></div></div>' + (ok ? (ok.alt ? '<span class="chip c-alt" title="' + esc(ok.text) + '">◆ Vært med (alternativ' + (ok.text ? ': ' + esc(ok.text) : '') + ')</span>' : '<span class="chip c-done">Vært med</span>') : '<span class="chip c-prog">Mangler</span>') + '</div>';
@@ -2449,7 +2463,7 @@
       var s = byId('Serier', r.serie_id); if (!s) return null;
       var proc = artOf(s) === 'prosess', stop = proc ? r.sluttdato || r.dato : r.dato;
       if (r.dato > end || stop < t) return null;
-      if (!proc && r.status === 'gjennomført') return null;
+      if (!proc && runHeld(r)) return null;
       return { r: r, s: s, proc: proc, stop: stop, key: proc && r.dato <= t ? t : r.dato };
     }).filter(Boolean).sort(function (a, b) { return a.key < b.key ? -1 : a.key > b.key ? 1 : 0; });
     var rems = dlReminders();
@@ -3714,7 +3728,7 @@
     var ags = rs ? agendasOf(rs) : [], auto = runCount(Object.assign({}, r, { antall: '' }), rs);
     openDrawer('<h2>Rediger året</h2><div class="grid2">' + field('År', 'aar', r.aar, 'number') + field(proc ? 'Fra (startdato)' : 'Dato', 'dato', r.dato, 'date') +
       (proc ? field('Til (sluttdato)', 'sluttdato', r.sluttdato, 'date') : field('Klokkeslett', 'tid', r.tid, 'time')) + field('Sted', 'sted', r.sted) +
-      field('Status', 'status', '', 'select', options(['planlagt', 'gjennomført', 'avlyst'], r.status || 'planlagt')) +
+      field('Status', 'status', '', 'select', options(['planlagt', 'gjennomført', 'ferdig', 'avlyst'], r.status || 'planlagt')) +
       (ags.length ? field('Antall ' + esc(FACTORS[factorOf(rs)] || '(velger agenda)') + (auto != null ? ' (tomt = ' + auto + ' talt)' : ''), 'antall', r.antall, 'number') +
         field('Agendavariant', 'variant', '', 'select', option('', r.variant || '', 'Velg etter antall') + ags.map(function (a) { return option(a.id, r.variant || '', variantLabel(a, rs)); }).join('')) : '') + '</div>' +
       field('Notater for dette året', 'notater', r.notater, 'textarea') + actions('<button type="button" class="btn danger" data-act="delrun" data-id="' + esc(rid) + '">Slett året</button>'),
@@ -3864,12 +3878,12 @@
     var d = state.d, w = weekDays();
     var inWeek = function (x, a, b) { return x && x >= a && x <= b; };
     var done = d.Oppgaver.filter(function (t) { return t.status === 'Ferdig' && inWeek(t.ferdig_dato, w.mon, w.sun); });
-    var runsDone = d.Runder.filter(function (r) { return r.status === 'gjennomført' && inWeek(r.dato, w.mon, w.sun); });
+    var runsDone = d.Runder.filter(function (r) { return runHeld(r) && inWeek(r.dato, w.mon, w.sun); });
     var open = d.Oppgaver.filter(function (t) { return openTask(t) && !isLocked(t); });
     var due = function (t) { return t.status === 'Venter på' && t.oppfolging ? t.oppfolging : t.frist; };
     var notDone = sortTasks(open.filter(function (t) { var x = due(t); return x && x <= w.sun; }));
     var next = open.filter(function (t) { return inWeek(due(t), w.nextMon, w.nextSun); }).sort(function (a, b) { return due(a) < due(b) ? -1 : 1; });
-    var runsNext = d.Runder.filter(function (r) { return r.status !== 'gjennomført' && r.status !== 'avlyst' && inWeek(r.dato, w.nextMon, w.nextSun); });
+    var runsNext = d.Runder.filter(function (r) { return !runHeld(r) && r.status !== 'avlyst' && inWeek(r.dato, w.nextMon, w.nextSun); });
     return { w: w, done: done, runsDone: runsDone, notDone: notDone, next: next, runsNext: runsNext, due: due, quiet: quietProjects() };
   }
 
@@ -5030,7 +5044,7 @@
     var onTimePct = years.map(function (y) { return counted[y] ? Math.round((onTime[y] || 0) / counted[y] * 100) : 0; });
 
     // 6. Workshops held and attendance; 7. mentor meetings held vs required.
-    var runsOf = function (type, y) { return d.Runder.filter(function (r) { var s = byId('Serier', r.serie_id); return s && s.type === type && Number(r.aar) === y && r.status === 'gjennomført'; }); };
+    var runsOf = function (type, y) { return d.Runder.filter(function (r) { var s = byId('Serier', r.serie_id); return s && s.type === type && Number(r.aar) === y && runHeld(r); }); };
     var attended = function (runs) { return d.Deltakelse.filter(function (a) { return a.status === 'Deltatt' && runs.some(function (r) { return r.id === a.runde_id; }); }).length; };
     var wsHeld = years.map(function (y) { return runsOf('workshop', y).length; });
     var wsAtt = years.map(function (y) { return attended(runsOf('workshop', y)); });
@@ -5688,7 +5702,7 @@
     } else {
       var p = byId('Prosjekter', ctxId);
       if (p) { v.prosjekt = p.tittel || p.kortnavn; v.beskrivelse = p.maal || ''; }
-      var next = d.Runder.filter(function (x) { var s = byId('Serier', x.serie_id); return s && s.type === 'mentormote' && x.status !== 'gjennomført' && x.status !== 'avlyst' && x.dato && x.dato >= today(); })
+      var next = d.Runder.filter(function (x) { var s = byId('Serier', x.serie_id); return s && s.type === 'mentormote' && !runHeld(x) && x.status !== 'avlyst' && x.dato && x.dato >= today(); })
         .sort(function (a, b) { return a.dato < b.dato ? -1 : 1; })[0];
       if (next) { v.arrangement = seriesName(next.serie_id); date = next.dato; v.tid = next.tid || ''; v.sted = next.sted || ''; }
       var pm = p && projMentors(p)[0], mentor = pm && (contactOf(pm.navn) || {});   // v26: from the people list
@@ -6215,11 +6229,11 @@
   // Shortcut cards: activities happening (or running) in the next two months.
   function soonRuns() {
     var t = today(), end = addDays(t, 61);
-    return state.d.Runder.filter(function (r) { return r.arkivert !== 'ja' && r.status !== 'avlyst' && r.status !== 'gjennomført' && r.dato; }).map(function (r) {
+    return state.d.Runder.filter(function (r) { return r.arkivert !== 'ja' && r.status !== 'avlyst' && r.dato && !(runDone(r) && !runOpenTasks(r).length); }).map(function (r) {   // v44
       var s = byId('Serier', r.serie_id); if (!s) return null;
       var proc = artOf(s) === 'prosess', stop = proc ? r.sluttdato || r.dato : r.dato;
-      if (r.dato > end || stop < t) return null;
-      return { r: r, s: s, proc: proc };
+      if (r.dato > end) return null;   // v44: a past year stays until it is marked as gjennomført
+      return { r: r, s: s, proc: proc, past: stop < t };
     }).filter(Boolean).sort(function (a, b) { return a.r.dato < b.r.dato ? -1 : 1; });
   }
   function soonCards() {
@@ -6229,6 +6243,8 @@
       var r = x.r, tasks = state.d.Oppgaver.filter(function (o) { return o.runde_id === r.id; }), done = tasks.filter(function (o) { return !openTask(o); }).length;
       var pctN = tasks.length ? Math.round(done / tasks.length * 100) : 0;
       var when = x.proc ? (r.dato <= today() ? (r.sluttdato ? 'til ' + fmtDateW(r.sluttdato) : 'pågår') : 'fra ' + fmtDateW(r.dato)) : fmtDateW(r.dato) + (r.tid ? ' kl. ' + r.tid : '');
+      if (x.past) return '<button type="button" class="sc sc-past ' + (x.proc ? 'k-pro' : 'k-arr') + '" data-go="etterarbeid/' + esc(r.id) + '"><span class="sk">Etterarbeid</span><span class="sn">' + esc(runName(r)) + '</span><span class="sd">var ' + esc(fmtDateW(x.proc ? r.sluttdato || r.dato : r.dato)) + '</span>' +
+        '<span class="sm">' + (function () { var n = eaLeft(r, x.s); return n ? n + ' steg igjen' + (tasks.length > done ? ' · ' + (tasks.length - done) + ' oppgave' + (tasks.length - done === 1 ? '' : 'r') + ' ikke ferdig' : '') : 'Alt er grønt'; })() + '</span></button>';   // v44
       var left = x.proc && r.dato <= today() ? (r.sluttdato ? 'dag ' + (1 - daysLeft(r.dato)) + ' av ' + (daysBetween(r.dato, r.sluttdato) + 1) : '') : daysLeft(r.dato) === 0 ? 'i dag' : 'om ' + daysLeft(r.dato) + ' dager';
       return '<button type="button" class="sc ' + (x.proc ? 'k-pro' : 'k-arr') + '" data-go="runde/' + esc(r.id) + '"><span class="sk">' + (x.proc ? 'Prosess' : 'Arrangement') + '</span><span class="sn">' + esc(runName(r)) + '</span><span class="sd">' + esc(when) + '</span>' +
         '<span class="pbar"><i data-w="' + pctN + '"></i></span><span class="sm">' + done + ' av ' + tasks.length + ' oppgaver' + (left ? ' · ' + esc(left) : '') + '</span></button>';
@@ -6256,7 +6272,7 @@
     state.d.Runder.filter(function (r) { return r.arkivert !== 'ja' && r.status !== 'avlyst'; }).forEach(function (r) {
       var s = byId('Serier', r.serie_id); if (!s) return;
       var proc = artOf(s) === 'prosess', signed = state.d.Deltakelse.filter(function (a) { return a.runde_id === r.id && (a.status === 'Påmeldt' || a.status === 'Deltatt'); }).length;
-      if (r.status !== 'gjennomført') {
+      if (!runHeld(r)) {
         if (proc) { addI(r.dato, 'Start', runName(r), '', 'runde/' + r.id); addI(r.sluttdato, 'Slutt', runName(r), '', 'runde/' + r.id); }
         else addI(r.dato, 'Arrangement', runName(r), [r.tid ? 'kl. ' + r.tid : '', signed ? signed + ' påmeldt' : ''].filter(Boolean).join(' · '), 'runde/' + r.id);
       }
@@ -6372,13 +6388,13 @@
     var tools = (s ? '<button class="btn" data-expnew="' + esc(s.id + '|' + r.id) + '">Skriv erfaring</button>' : '') + (!r.dato ? '<button class="btn" data-act="editrun" data-id="' + esc(r.id) + '">Sett dato</button>' : '') + '<button class="btn" data-act="editrun" data-id="' + esc(r.id) + '">Rediger</button>' +
       '<button class="btn" data-act="newtask" data-run="' + esc(r.id) + '">+ Ny oppgave</button>' +
       (s ? '<button class="btn" data-tledit="' + esc(s.id) + '">Rediger oppgaver og delmål</button>' : '') +   // v28: moved from "Til denne aktiviteten"
-      (r.status === 'gjennomført' && panelOf(r).length ? '<button class="btn" data-act="reviewpanel" data-id="' + esc(r.id) + '">Vurder panelet</button>' : '') +   // v31
-      (r.status !== 'gjennomført' ? '<button class="btn primary" data-act="finishrun" data-id="' + esc(r.id) + '">Merk som gjennomført</button>' : '');
+      (runHeld(r) && panelOf(r).length ? '<button class="btn" data-act="reviewpanel" data-id="' + esc(r.id) + '">Vurder panelet</button>' : '') +   // v31
+      (runHappened(r, s) ? '<button class="btn' + (r.status === 'ferdig' ? '' : ' primary') + '" data-go="etterarbeid/' + esc(r.id) + '">Etterarbeid</button>' : '');   // v44: replaces "Merk som gjennomført"
     var when = [r.dato ? fmtDateW(r.dato) + (r.sluttdato ? ' – ' + fmtDateW(r.sluttdato) : '') : '', r.tid ? 'kl. ' + r.tid : '', r.sted].filter(Boolean).join(' · ');
     var row = function (t) { return taskRow(t, { soft: true, noProject: true, dm: true }); };
     return '<div class="top"><div class="ptitle"><div class="short"><a href="#hendelser">Aktiviteter</a> / <button class="plink" data-go="serie/' + esc(s ? s.id : '') + '">' + esc(s ? s.navn : '') + '</button></div><h1>' + esc(runName(r) || 'Hendelse') + '</h1>' +
         '<div class="sub">' + (when ? esc(when) : pd ? '<span class="prov">Foreløpig dato: ' + esc(fmtDateW(pd)) + ' ' + esc(pd.slice(0, 4)) + '</span> (fjorårets + 1 år) · ingen tid eller sted ennå' : 'Ingen dato ennå') +
-        ' · <span class="chip ' + (r.status === 'gjennomført' ? 'c-done' : 'c-info') + '">' + esc(r.status || 'planlagt') + '</span>' + (r.arkivert === 'ja' ? ' <span class="chip c-na">arkivert</span>' : '') + '</div></div>' +
+        ' · <span class="chip ' + (r.status === 'gjennomført' || r.status === 'ferdig' ? 'c-done' : 'c-info') + '">' + esc(r.status || 'planlagt') + '</span>' + (r.arkivert === 'ja' ? ' <span class="chip c-na">arkivert</span>' : '') + '</div></div>' +
         '<div class="tools">' + tools + '</div></div>' +
       '<div class="now2">' +
         '<section class="panel"><h2><span>Kan gjøres nå</span><span class="dm-m">' + (now.length + talks.length) + '</span></h2>' +
@@ -6490,6 +6506,7 @@
       if (!p.on && !data) return null;
       var html = runPanelHtml(p.k, r, s, tasks, att, candidates);
       if (!html) return null;
+      if (s && expsFor(s, 'panel:' + p.k).length) html = html.replace('</h2>', '</h2>' + expHtml(s, 'panel:' + p.k));   // v44: notes from Etterarbeid
       if (!p.on && chosen) html = html.replace('</h2>', '</h2><p class="empty pn-off">Ikke valgt for denne aktiviteten. Vises fordi det står noe her.</p>');
       return { w: p.w, html: html };
     }).filter(Boolean);
@@ -6684,7 +6701,7 @@
     if (cur) l[i] = v; else l.push(v);
     return JSON.stringify(l);
   }
-  function runOver(r) { return r.status === 'gjennomført' || (!!r.dato && r.dato < today()); }
+  function runOver(r) { return runHeld(r) || (!!r.dato && r.dato < today()); }
   function panelStatus(x, r) {
     var sv = panelSvar(x), over = runOver(r), tal = x.rolle === 'taler';
     if (sv === 'Ja') return over ? (tal ? 'Holdt innlegg' : 'På panelet') : 'Har sagt ja';
@@ -7295,6 +7312,7 @@
   // After a page is drawn: arrows, the glide animation and the jump to a delmål.
   function afterRender() {
     if (state.view === 'runde') { dmFlowDraw(); masonry(); slAfter(); }   // v41: slAfter
+    if (state.view === 'oversikt') eaSettle();   // v44
     if (state.view === 'progress') initYearPlan();   // v25
     if (state.view !== 'rundeoppg') return;
     if (state.flOld && $('flCv')) flAnimate(state.flOld); else flDraw();
@@ -7545,6 +7563,99 @@
     window.print();
   }
 
+
+  // =====================================================================
+  // Version 44: Etterarbeid (the review after an activity year)
+  // =====================================================================
+  // Status of a year: planlagt → gjennomført (set by the daily run the morning after the date, or the end date for a
+  // process) → ferdig (every step of Etterarbeid is green). The Etterarbeid page goes through the year: the open tasks
+  // first (green when none are left), then every panel on the year page as it is, each with a "Til neste år" box and
+  // "Merk som gjennomgått", then Generelt. Runder.etterarbeid = JSON {step key: date marked}. A note is saved as an
+  // Erfaring pinned to the panel (fest_til 'panel:<key>', '' for Generelt) when its step is marked, so next year it
+  // shows on that panel. The year stays on Oversikt until every step is green.
+  function runHeld(r) { return r.status === 'gjennomført' || r.status === 'ferdig'; }
+  function runHappened(r, s) { var stop = artOf(s) === 'prosess' ? r.sluttdato || r.dato : r.dato; return runHeld(r) || (!!stop && stop < today()); }
+  function runOpenTasks(r) { return sortTasks(state.d.Oppgaver.filter(function (t) { return t.runde_id === r.id && openTask(t); })); }
+  function eaMarks(r) { var m = jsonOf(r.etterarbeid, {}); return m && typeof m === 'object' && !Array.isArray(m) ? m : {}; }
+  function eaPanels(r, s) {
+    var att = state.d.Deltakelse.filter(function (x) { return x.runde_id === r.id; });
+    var tasks = state.d.Oppgaver.filter(function (t) { return t.runde_id === r.id; }), cands = state.d.Prosjekter.filter(function (p) { return ACTIVE.indexOf(p.fase) >= 0; });
+    return seriesPanels(s).filter(function (p) { return p.on || panelHasData(p.k, r, s, att); })
+      .map(function (p) { return { k: p.k, n: p.n, html: runPanelHtml(p.k, r, s, tasks, att, cands) }; }).filter(function (p) { return p.html; });
+  }
+  // The steps you mark yourself (panels + Generelt); the task step is green when no task is open.
+  function eaSteps(r, s) { return eaPanels(r, s).map(function (p) { return p.k; }).concat(['gen']); }
+  function eaLeft(r, s) { var m = eaMarks(r); return eaSteps(r, s).filter(function (k) { return !m[k]; }).length + (runOpenTasks(r).length ? 1 : 0); }
+  // Finished = off Oversikt. A year with no Runder.etterarbeid was marked by hand (before v44, or with Rediger → Status)
+  // and counts as done; the daily run gives the years it marks gjennomført an empty etterarbeid ('{}').
+  function runDone(r) {
+    if (r.arkivert === 'ja' || r.status === 'avlyst') return true;
+    if (r.status === 'ferdig') return !r.etterarbeid || !runOpenTasks(r).length;
+    if (r.status === 'gjennomført') return !r.etterarbeid;
+    return false;
+  }
+  function pageAfterwork() {
+    var r = byId('Runder', state.param), s = r && byId('Serier', r.serie_id);
+    if (!r || !s) return head('Fant ikke året') + '<a href="#hendelser">Tilbake</a>';
+    var draft = (state.eaDraft = state.eaDraft || {})[r.id] = (state.eaDraft[r.id] || {});
+    var marks = eaMarks(r), open = runOpenTasks(r), panels = eaPanels(r, s);
+    var steps = [['tasks', 'Oppgaver som gjenstår' + (open.length ? ' (' + open.length + ')' : ''), !open.length]]
+      .concat(panels.map(function (p) { return [p.k, p.n, !!marks[p.k]]; }), [['gen', 'Generelt', !!marks.gen]]);
+    var left = steps.filter(function (x) { return !x[2]; }).length;
+    var stepBox = function (k, label) {
+      if (marks[k]) return '<div class="ea-next on"><span><b>✓ Gjennomgått</b> ' + esc(fmtDate(marks[k])) + '</span>' + expHtml(s, k === 'gen' ? '' : 'panel:' + k).replace(/<details[\s\S]*<\/details>/, '') +
+        '<button type="button" class="btn small ghost" data-eamark="' + esc(r.id + '|' + k + '|0') + '">Åpne igjen</button></div>';
+      return '<div class="ea-next"><label class="f ea-note"><span>' + esc(label) + '</span><textarea data-eanote="' + esc(r.id + '|' + k) + '" placeholder="Hva fungerte, hva bør gjøres annerledes? (kan stå tom)">' + esc(draft[k] || '') + '</textarea></label>' +
+        '<div class="row wrap">' + (k === 'sjekk' && slTasks(r).length ? '<button type="button" class="btn small" data-easlmal="' + esc(r.id) + '">Bruk sjekklistene fra ' + esc(r.aar) + ' som mal</button>' : '') +
+        (k === 'panel' || k === 'talere' ? '<button type="button" class="btn small" data-act="reviewpanel" data-id="' + esc(r.id) + '">Vurder ' + (k === 'panel' ? 'panelet' : 'foredragsholderne') + '</button>' : '') +
+        '<button type="button" class="btn small primary" data-eamark="' + esc(r.id + '|' + k + '|1') + '">Merk som gjennomgått</button></div></div>';
+    };
+    return '<div class="top"><div class="ptitle"><div class="short"><a href="#hendelser">Aktiviteter</a> / <button class="plink" data-go="runde/' + esc(r.id) + '">' + esc(runName(r)) + '</button></div><h1>Etterarbeid: ' + esc(runName(r)) + '</h1>' +
+        '<div class="sub">' + (left ? (steps.length - left) + ' av ' + steps.length + ' er grønne. Året er ferdig og forsvinner fra Oversikt når alle er grønne.' : '<span class="chip c-done">ferdig</span> Alt er gjennomgått.') + '</div></div></div>' +
+      '<nav class="ea-steps" aria-label="Steg">' + steps.map(function (x, i) { return '<a href="#" class="' + (x[2] ? 'on' : '') + '" data-eajump="ea-' + esc(x[0]) + '">' + (x[2] ? '✓ ' : (i + 1) + '. ') + esc(x[1]) + '</a>'; }).join('') + '</nav>' +
+      '<section class="panel ea-sec" id="ea-tasks"><h2><span>Oppgaver som gjenstår</span><button type="button" class="btn small" data-act="newtask" data-run="' + esc(r.id) + '">+ Ny oppgave</button></h2>' +
+        (open.length ? '<div class="tasklist">' + open.map(function (t) { return taskRow(t, { soft: true, noProject: true, dm: true }); }).join('') + '</div><p class="empty">Dette steget blir grønt når alle oppgavene for året er ferdige.</p>' : '<div class="empty">✓ Alle oppgavene for året er ferdige.</div>') + '</section>' +
+      panels.map(function (p) { return '<div class="ea-sec" id="ea-' + esc(p.k) + '">' + p.html + stepBox(p.k, 'Til neste år: ' + p.n) + '</div>'; }).join('') +
+      '<section class="panel ea-sec" id="ea-gen"><h2>Generelt</h2>' + stepBox('gen', 'Til neste år: generelt om ' + s.navn) + '</section>';
+  }
+  // Mark a step (on = 1) or open it again (0). Marking saves the note in its box as an Erfaring.
+  function eaMark(arg) {
+    var a = arg.split('|'), r = byId('Runder', a[0]), s = r && byId('Serier', r.serie_id), k = a[1], on = a[2] === '1'; if (!r || !s) return;
+    var draft = (state.eaDraft || {})[r.id] || {}, note = String(draft[k] || '').trim(), m = eaMarks(r);
+    if (on) m[k] = today(); else delete m[k];
+    var jobs = [];
+    if (on && note) jobs.push(save('Erfaringer', [{ serie_id: seriesRoot(s), runde_id: r.id, aar: r.aar, tekst: note, hvorfor: '', fest_til: k === 'gen' ? '' : 'panel:' + k, endring: '', skjult: 'nei', opprettet: today() }]));
+    r.etterarbeid = JSON.stringify(m);
+    var all = !eaSteps(r, s).some(function (x) { return !m[x]; }) && !runOpenTasks(r).length;
+    var row = { id: r.id, etterarbeid: r.etterarbeid };
+    if (all && r.status !== 'ferdig') row.status = 'ferdig';
+    else if (!all && r.status === 'ferdig') row.status = 'gjennomført';
+    jobs.push(save('Runder', [row]));
+    Promise.all(jobs).then(function () {
+      if (on) delete draft[k];
+      state.keepScroll = true; render();
+      toast(row.status === 'ferdig' ? 'Alt er grønt. Etterarbeidet er ferdig, og året er borte fra Oversikt.' : on ? (note ? 'Gjennomgått, og notatet er lagret' : 'Gjennomgått') : 'Åpnet igjen');
+    });
+  }
+  // A year whose steps are all green gets status ferdig when its last task is done (checked when Oversikt is drawn).
+  var eaFixing = {};
+  function eaSettle() {
+    state.d.Runder.forEach(function (r) {
+      if (r.status !== 'gjennomført' || eaFixing[r.id] || !r.etterarbeid) return;
+      var s = byId('Serier', r.serie_id); if (!s || eaLeft(r, s)) return;
+      eaFixing[r.id] = 1; save('Runder', [{ id: r.id, status: 'ferdig' }]).then(function () { delete eaFixing[r.id]; if (state.view === 'oversikt') { state.keepScroll = true; render(); } });
+    });
+  }
+  // "Bruk sjekklistene fra <år> som mal": every list on the year goes into the activity's template, with its points now.
+  function slYearToTemplate(rid) {
+    var r = byId('Runder', rid), s = r && byId('Serier', r.serie_id); if (!s) return;
+    var tpl = slTemplates(s).slice();
+    slTasks(r).forEach(function (t) {
+      var id = slKey(t).id, item = { id: id, navn: slName(t), dager: t.frist && r.dato ? String(daysBetween(r.dato, t.frist)) : (t.mal_dager || ''), punkter: slPoints(t).map(function (x) { return x.tekst; }) };
+      var at = tpl.findIndex(function (l) { return l.id === id; }); if (at >= 0) tpl[at] = item; else tpl.push(item);
+    });
+    save('Serier', [{ id: s.id, sjekklister: JSON.stringify(tpl) }]).then(function () { toast('Sjekklistene er lagret i malen for ' + s.navn + ' (gjelder nye år)'); });
+  }
 
   // =====================================================================
   // Version 27: pitch slots, things that tick each other, milepæl deadlines per project
@@ -7842,6 +7953,7 @@
   ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (ev) { document.addEventListener(ev, function () { clearTimeout(pressTimer); }); });
   document.addEventListener('contextmenu', function (e) { if (e.target.closest('[data-done]') && longPressed) e.preventDefault(); });
   document.addEventListener('change', function (e) { var a = e.target.dataset && e.target.dataset.slt; if (a) slTick(a, e.target.checked); });   // v41
+  document.addEventListener('input', function (e) { var a = e.target.dataset && e.target.dataset.eanote; if (!a) return; var p = a.split('|'); ((state.eaDraft = state.eaDraft || {})[p[0]] = state.eaDraft[p[0]] || {})[p[1]] = e.target.value; });   // v44
   document.addEventListener('keydown', function (e) { if (e.key === 'Enter' && e.target.dataset && e.target.dataset.sladdin) { e.preventDefault(); slAddPoint(e.target.dataset.sladdin); } });   // v41
   document.addEventListener('click', function (e) {
     var el = e.target.closest('td[data-pcell], button, a, tr, [data-task], [data-go], [data-step-edit], [data-hit], [data-tip], [data-wf], [data-expense], [data-msopen], [data-pedit], [data-rcpmore]');
@@ -7856,6 +7968,9 @@
     if (ds.psalt) { var psl = ds.psalt.split('|'); editAlternative(psl[0], psl[1]); return; }
     if (ds.psy) { state.filters.psy = ds.psy; state.keepScroll = true; render(); return; }   // v21: a pressed button again = no status
     if (ds.mergerow) { e.preventDefault(); var ms = state.mergeSel = state.mergeSel || {}; ms[ds.mergerow] = !ms[ds.mergerow]; state.keepScroll = true; render(); return; }   // v32
+    if (ds.eajump) { e.preventDefault(); var ej = $(ds.eajump); if (ej) { ej.scrollIntoView({ block: 'start' }); window.scrollBy(0, -90); } return; }   // v44
+    if (ds.eamark) { eaMark(ds.eamark); return; }
+    if (ds.easlmal) { slYearToTemplate(ds.easlmal); return; }
     if (ds.slgo) { slGo(ds.slgo); return; }   // v41: checklists
     if (ds.sltog) { var slo = state.slOpen = state.slOpen || {}; slo[ds.sltog] = !slo[ds.sltog]; state.keepScroll = true; render(); return; }
     if (ds.slnew) { slEdit(ds.slnew); return; }
