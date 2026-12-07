@@ -234,6 +234,7 @@
     if (q && (t.auto_svar || avkWho(t))) meta.push(t.auto_svar ? '<span>fylles fra året</span>' : '<span>spør: ' + personLink(avkWho(t), 'spor') + '</span>');
     var cl = t.sjekkliste ? JSON.parse(t.sjekkliste) : [];
     if (slKey(t)) meta.push(slBar(t));   // v41: a checklist task shows a bar
+    else if (t.kobling && /\|honorar$/.test(t.kobling) && openTask(t)) meta.push(honorarNote(t));   // v45
     else if (cl.length) meta.push(cl.filter(function (x) { return x.ferdig; }).length + '/' + cl.length);
     var pd = !t.frist && openTask(t) ? provDue(t) : '';
     var dateTxt = t.frist ? fmtDate(t.frist) : pd ? '~ ' + fmtDateW(pd) : '';
@@ -1845,7 +1846,7 @@
       var days = rest[0] !== undefined && rest[0] !== '' && !isNaN(Number(rest[0])) ? String(Number(rest[0])) : '';
       var opt = function (k) { return rest.filter(function (x) { return new RegExp('^' + k + '\\s*:', 'i').test(x); }).map(function (x) { return x.replace(/^[^:]*:\s*/, ''); })[0] || ''; };
       return { g: g, q: q, name: parts[0], days: days, after: opt('etter'), need: opt('trenger'), from: opt('fra'),   // fra: v15
-        who: opt('spør'), felt: opt('felt'), auto: opt('auto').toLowerCase(), manual: rest.some(function (x) { return /^manuelt$/i.test(x); }) };
+        who: opt('spør'), felt: opt('felt'), auto: opt('auto').toLowerCase(), kob: opt('kobling'), manual: rest.some(function (x) { return /^manuelt$/i.test(x); }) };
     });
   }
   // v19: one line per row: "# Delmål | days | manuelt | etter: Other delmål",
@@ -1860,6 +1861,7 @@
       if (r.q && r.auto) opts.push('auto: ' + r.auto);
       else if (r.q && r.who) opts.push('spør: ' + r.who);
       if (r.q && r.felt) opts.push('felt: ' + r.felt);
+      if (r.kob) opts.push('kobling: ' + r.kob);   // v45: kobling: honorar
       var parts = [(r.g ? '# ' : r.q ? '? ' : '') + r.name.trim()];
       if (r.days !== '' || opts.length) parts.push(r.days);
       return parts.concat(opts).join(' | ');
@@ -2069,7 +2071,12 @@
   //   hvordan 'rel': retning 'for'/'etter', enhet 'dager' / 'uker' / 'arbeidsdager' / 'ukedag' (ukedag 1 = Monday;
   //   uka = 'ja': that weekday in the week before/after). v15 rules ('for', 'etter', 'ukedag_for', 'ukedag_etter') still work.
   //   fra = 'dato' (the date or start), 'slutt' (a process's end) or another deadline's id.
-  var DL_FOR = { prosjekter: 'Prosjektene', sokere: 'Søkerne', mentorer: 'Mentorene', meg: 'Meg', andre: 'Andre' };
+  var DL_FOR = { prosjekter: 'Prosjektene', sokere: 'Søkerne', mentorer: 'Mentorene', panelet: 'Panelet', meg: 'Meg', andre: 'Andre' };
+  // v45: a deadline for the panel. pgrupper: who (panel / taler / begge / velg = picked for each year in frist_status.valgt);
+  // psvar (Avansert): which answers to the invitation count (default 'ja'). honorar 'ja' = "Koble til honorar":
+  // a person counts as delivered when the Honorar column has an answer (Vil ha / Vil ikke); nothing else is stored.
+  var DL_PGROUPS = { panel: 'Panelistene', taler: 'Foredragsholderne', begge: 'Begge', velg: 'Velg personer' };
+  var DL_PSVAR = { ja: 'Sa ja', kontaktet: 'Alle kontaktet', venter: 'Ikke svart', nei: 'Sa nei', alle: 'Alle på listen' };
   var DL_GROUPS = { aktive: 'Alle aktive', p1: '1. år', p2: '2. år', pameldt: 'Påmeldt til denne' };
   var DL_UNITS = { dager: 'dager', uker: 'uker', arbeidsdager: 'arbeidsdager', ukedag: 'ukedag' };
   var DL_DAYS = ['mandag', 'tirsdag', 'onsdag', 'torsdag', 'fredag', 'lørdag', 'søndag'];
@@ -2136,19 +2143,51 @@
     var n = daysLeft(dt);
     return n < 0 ? '<span class="chip c-done">✓ passert</span>' : n === 0 ? '<span class="chip c-late">i dag</span>' : '<span class="chip ' + (n <= 14 ? 'c-prog' : 'c-info') + '">om ' + n + (n === 1 ? ' dag' : ' dager') + '</span>';
   }
-  function dlForText(f) { return (DL_FOR[f['for']] || '') + (f['for'] === 'prosjekter' && f.grupper && f.grupper !== 'aktive' ? ': ' + (DL_GROUPS[f.grupper] || f.grupper) : ''); }
+  function dlForText(f) {
+    if (f['for'] === 'panelet') { var w = f.pgrupper || 'panel', sv = f.psvar || 'ja'; return 'Panelet: ' + (DL_PGROUPS[w] || w).toLowerCase() + (w === 'velg' ? '' : sv === 'ja' ? ' som sa ja' : ' (' + (DL_PSVAR[sv] || sv).toLowerCase() + ')') + (f.honorar === 'ja' ? ' · honorar' : ''); }   // v45
+    return (DL_FOR[f['for']] || '') + (f['for'] === 'prosjekter' && f.grupper && f.grupper !== 'aktive' ? ': ' + (DL_GROUPS[f.grupper] || f.grupper) : '');
+  }
+  function dlHon(f) { return f && f['for'] === 'panelet' && f.honorar === 'ja'; }   // v45
+  function dlIsProj(f) { return f && f['for'] === 'prosjekter'; }
   function dlForChip(f) { return f['for'] ? '<span class="chip c-info">' + esc(dlForText(f)) + '</span>' : ''; }
   // Who a deadline is for this year (projects or applicants), before and after the ones unticked for this year.
   function dlGroup(f, r) {
     var d = state.d;
     if (f['for'] === 'sokere') return d.Søkere.filter(function (a) { return a.soknadsaar === r.aar && (a.status === 'Aktiv' || !a.status); });
+    if (f['for'] === 'mentorer') {   // v45: one tick per mentor on the active projects (id 'm:<name>')
+      var seen = {}, ms = [];
+      d.Prosjekter.filter(function (p) { return ACTIVE.indexOf(p.fase) >= 0; }).forEach(function (p) {
+        projMentors(p).forEach(function (c) { var k = 'm:' + String(c.navn || '').trim().toLowerCase(); if (!c.navn || seen[k]) return; seen[k] = 1; ms.push({ id: k, kortnavn: shortPerson(c.navn), leder: c.navn, epost: c.epost || emailOf(c.navn) }); });
+      });
+      return ms;
+    }
+    if (f['for'] === 'panelet') {   // v45: the people in the year's panel list (id = panelKey)
+      var who = f.pgrupper || 'panel', sv = f.psvar || 'ja';
+      return panelOf(r).filter(function (e) {
+        if (!e || !e.navn) return false;
+        var tal = e.rolle === 'taler';
+        if (who === 'panel' && tal || who === 'taler' && !tal) return false;
+        if (who === 'velg') return true;
+        var v = panelSvar(e);
+        return sv === 'alle' ? true : sv === 'kontaktet' ? !!v : sv === 'venter' ? v === 'Venter' : sv === 'nei' ? v === 'Nei' : v === 'Ja';
+      }).map(function (e) { return { id: panelKey(e), kortnavn: shortPerson(e.navn), leder: e.navn, epost: e.epost || emailOf(e.navn), p: e }; });
+    }
     if (f['for'] !== 'prosjekter') return [];
     var g = f.grupper || 'aktive';
     if (g === 'pameldt') return d.Deltakelse.filter(function (x) { return x.runde_id === r.id && ['Påmeldt', 'Deltatt', 'Alternativ'].indexOf(x.status) >= 0; }).map(function (x) { return byId('Prosjekter', x.prosjekt_id); }).filter(Boolean);
     return d.Prosjekter.filter(function (p) { return g === 'p1' ? p.fase === '1. år' : g === 'p2' ? p.fase === '2. år' : ACTIVE.indexOf(p.fase) >= 0; });
   }
-  function dlMembers(f, r) { var st = dlState(r)[f.id] || {}, out = st.utenom || []; return dlGroup(f, r).filter(function (x) { return out.indexOf(x.id) < 0; }); }
-  function dlMissing(f, r) { var lev = (dlState(r)[f.id] || {}).levert || {}; return dlMembers(f, r).filter(function (x) { return !lev[x.id]; }); }
+  function dlMembers(f, r) {
+    var st = dlState(r)[f.id] || {}, out = st.utenom || [], g = dlGroup(f, r).filter(function (x) { return out.indexOf(x.id) < 0; });
+    if (f['for'] === 'panelet' && f.pgrupper === 'velg') { var v = st.valgt || []; g = g.filter(function (x) { return v.indexOf(x.id) >= 0; }); }   // v45
+    return g;
+  }
+  // v45: who has delivered. A deadline linked to honorar reads the Honorar column instead of the stored ticks.
+  function dlLev(f, r, st) {
+    if (dlHon(f)) { var o = {}; panelOf(r).forEach(function (e) { if (e && (e.honorar === 'ja' || e.honorar === 'nei')) o[panelKey(e)] = e.honorar_dato || today(); }); return o; }
+    return ((st || dlState(r))[f.id] || {}).levert || {};
+  }
+  function dlMissing(f, r) { var lev = dlLev(f, r); return dlMembers(f, r).filter(function (x) { return !lev[x.id]; }); }
   // "Navn <epost>; …" for the leaders (and contact persons) of the ones who have not delivered.
   function dlMailList(f, r) {
     var out = [], seen = {};
@@ -2199,7 +2238,10 @@
     Object.keys(L.tasks).forEach(function (k) { var t = byId('Oppgaver', k); if (t) Object.assign(t, L.tasks[k]); });
   }
   function dlToggleLevert(arg, quiet) {
+    var p0 = arg.split('|'), r0 = byId('Runder', p0[0]), s0 = r0 && byId('Serier', r0.serie_id), f0 = s0 && deadlineList(s0).find(function (x) { return x.id === p0[1]; });
+    if (dlHon(f0)) { honorarPick(p0[0], p0.slice(2).join('|')); return; }   // v45: the tick is the honorar answer
     var p = arg.split('|'), r = byId('Runder', p[0]), s = r && byId('Serier', r.serie_id), st = dlState(r), lev = Object.assign({}, (st[p[1]] || {}).levert || {});
+    if (p.length > 3) p = [p[0], p[1], p.slice(2).join('|')];   // v45: a panel key can hold '|'
     var on = !lev[p[2]], before = linkSnap(p[2], r, 'frist', p[1]);
     if (lev[p[2]]) delete lev[p[2]]; else lev[p[2]] = today();
     st[p[1]] = Object.assign({}, st[p[1]] || {}, { levert: lev });
@@ -2286,18 +2328,19 @@
     return '<section class="panel"><h2>Frister ' + esc(r.aar) + '</h2>' + (rems.length ? '<div class="tasklist">' + rems.map(dlReminderHtml).join('') + '</div>' : '') +
       (list.length ? '<div class="dl-list">' + withEvents(sortedDeadlines(s, dates).map(function (f) {
         var dt = dates[f.id], changed = own[f.id] ? ' <span class="chip c-alt">endret i år</span>' : dt !== std[f.id] ? ' <span class="chip c-alt">flyttet</span>' : '';
-        var group = dlGroup(f, r), out = (st[f.id] || {}).utenom || [], lev = (st[f.id] || {}).levert || {};
-        var mem = group.filter(function (x) { return out.indexOf(x.id) < 0; });
+        var lev = dlLev(f, r, st), hon = dlHon(f), velg = f['for'] === 'panelet' && f.pgrupper === 'velg';
+        var mem = dlMembers(f, r);   // v45 (also Velg personer)
+        var hv = function (x) { var e = x.p || {}; return hon && lev[x.id] ? (e.honorar === 'ja' ? ' · vil ha' : ' · vil ikke') : ''; };
         // v36: when everyone has delivered, the deadline folds to one line marked done; "Vis prosjektene" opens it.
         var done = mem.length > 0 && mem.every(function (x) { return lev[x.id]; }), dk = r.id + '|' + f.id, open = !!(state.dlOpen && state.dlOpen[dk]);
-        var ticks = !mem.length ? '' : done && !open ? '<div class="dl-ticks"><button type="button" class="plink" data-dlopen="' + esc(dk) + '">Vis prosjektene (' + mem.length + ')</button></div>' :
-          '<div class="dl-ticks"><span class="dm-m">Levert ' + mem.filter(function (x) { return lev[x.id]; }).length + '/' + mem.length + ':</span> ' + mem.map(function (x) {
-          return '<button type="button" class="chip ' + (lev[x.id] ? 'c-done' : 'c-na') + ' dl-tick" data-dllev="' + esc(r.id + '|' + f.id + '|' + x.id) + '" aria-pressed="' + !!lev[x.id] + '">' + (lev[x.id] ? '✓ ' : '') + esc(x.kortnavn) + '</button>';
+        var ticks = !mem.length ? (velg ? '<small class="dl-note">Ingen er valgt for ' + esc(r.aar) + ' ennå. Trykk Rediger og velg «Bare i ' + esc(r.aar) + '».</small>' : '') : done && !open ? '<div class="dl-ticks"><button type="button" class="plink" data-dlopen="' + esc(dk) + '">' + (dlIsProj(f) ? 'Vis prosjektene' : 'Vis alle') + ' (' + mem.length + ')</button></div>' :
+          '<div class="dl-ticks"><span class="dm-m">' + (hon ? 'Svart' : 'Levert') + ' ' + mem.filter(function (x) { return lev[x.id]; }).length + '/' + mem.length + ':</span> ' + mem.map(function (x) {
+          return '<button type="button" class="chip ' + (lev[x.id] ? 'c-done' : 'c-na') + ' dl-tick" data-dllev="' + esc(r.id + '|' + f.id + '|' + x.id) + '" aria-pressed="' + !!lev[x.id] + '">' + (lev[x.id] ? '✓ ' : '') + esc(x.kortnavn) + esc(hv(x)) + '</button>';
         }).join(' ') + (done ? ' <button type="button" class="plink" data-dlopen="' + esc(dk) + '">Skjul</button>' : '') + '</div>';
         return '<div class="dl-item' + (done ? ' dl-done' : '') + '"><div class="dl-date"><b>' + esc(fmtDateW(dt) || '–') + '</b>' + (f.tid ? '<small>kl. ' + esc(f.tid) + '</small>' : '') + '</div>' +
           '<div class="dl-main"><b>' + esc(f.navn) + '</b>' + changed + ' ' + dlForChip(f) + weekendWarn(dt) +
           '<small class="dl-note">' + esc(ruleText(f, s)) + (own[f.id] && std[f.id] ? ' · standard: ' + esc(fmtDateW(std[f.id])) : '') + (f.notat ? ' · ' + esc(f.notat) : '') + '</small>' + linksToDeadline(s, f.id, r.id) + ticks + '</div>' +
-          '<div class="dl-side">' + (done ? '<span class="chip c-done">✓ Alle levert</span>' : dlStatus(dt)) + '<button type="button" class="btn small ghost" data-dledit="' + esc(s.id + '|' + f.id + '|' + r.id) + '">Rediger</button></div></div>';
+          '<div class="dl-side">' + (done ? '<span class="chip c-done">✓ Alle ' + (hon ? 'har svart' : 'levert') + '</span>' : dlStatus(dt)) + '<button type="button" class="btn small ghost" data-dledit="' + esc(s.id + '|' + f.id + '|' + r.id) + '">Rediger</button></div></div>';
       }).map(function (html, i) { var f = sortedDeadlines(s, dates)[i]; return { dt: dates[f.id], html: html }; }), eventMarks(r, s).map(function (m) { return { dt: m.dt, html: eventLine(m) }; })) + '</div>' : '<div class="empty">Ingen frister ennå.</div>') +
       '<div class="row wrap"><button type="button" class="btn small" data-dledit="' + esc(s.id + '||' + r.id) + '">+ Ny frist</button></div></section>';
   }
@@ -2326,6 +2369,7 @@
     var mode = r && old ? 'aar' : 'alle';
     var proc = artOf(s) === 'prosess';
     var own = r ? ownDeadlines(r) : {}, st = r ? dlState(r) : {}, out = ((st[f.id] || {}).utenom || []).slice(), ownDate = own[f.id] || '';
+    var valgt = ((st[f.id] || {}).valgt || []).slice(), adv = 0;   // v45
     var demo = r || (state.d.Runder.filter(function (x) { return x.serie_id === s.id && x.arkivert !== 'ja'; })[0]) || null;
     var segBtns = function (key, opts, cur) { return '<span class="seg">' + Object.keys(opts).map(function (k) { return '<button type="button" data-dlk="' + key + '" data-dlv="' + esc(k) + '" aria-pressed="' + (String(cur) === k) + '">' + esc(opts[k]) + '</button>'; }).join('') + '</span>'; };
     var row = function (label, html) { return '<div class="dl-q"><span class="dl-lab">' + esc(label) + '</span><div class="row wrap">' + html + '</div></div>'; };
@@ -2337,15 +2381,20 @@
     var body = function () {
       var html = r && old ? row('Endre', segBtns('mode', (function () { var o = {}; o.aar = 'Bare i ' + r.aar; o.alle = 'Alle år'; return o; })(), mode)) : '';
       if (mode === 'aar') {
-        var group = dlGroup(f, r);
+        var group = dlGroup(f, r), velg = f['for'] === 'panelet' && f.pgrupper === 'velg';   // v45: Velg personer ticks who is on it
         html += '<label class="f">Dato i ' + esc(r.aar) + '<input type="text" class="dt" inputmode="numeric" maxlength="10" placeholder="dd.mm.åååå" autocomplete="off" data-dlk="ownDate" value="' + esc(ownDate || runDeadlineDates(r, s, false)[f.id] || '') + '"></label>' +
-          (group.length ? '<div class="cl"><span class="group-h">Gjelder i ' + esc(r.aar) + '</span>' + group.map(function (x) { return '<label><input type="checkbox" data-dlout="' + esc(x.id) + '"' + (out.indexOf(x.id) < 0 ? ' checked' : '') + '> ' + esc(x.kortnavn) + '</label>'; }).join('') + '</div>' : '');
+          (group.length ? '<div class="cl"><span class="group-h">' + (velg ? 'Velg hvem i ' : 'Gjelder i ') + esc(r.aar) + '</span>' + group.map(function (x) { return '<label><input type="checkbox" ' + (velg ? 'data-dlvalg' : 'data-dlout') + '="' + esc(x.id) + '"' + ((velg ? valgt.indexOf(x.id) >= 0 : out.indexOf(x.id) < 0) ? ' checked' : '') + '> ' + esc(x.kortnavn) + '</label>'; }).join('') + '</div>' : '');
         return html + preview();
       }
       html += '<label class="f">Navn<input type="text" data-dlk="navn" value="' + esc(f.navn) + '" placeholder="F.eks. Påmeldingsfrist"></label>' +
         row('For hvem', segBtns('for', DL_FOR, f['for'] || '')) +
         (f['for'] === 'prosjekter' ? row('Hvilke prosjekter', segBtns('grupper', DL_GROUPS, f.grupper || 'aktive')) +
           '<label class="check"><input type="checkbox" data-dlpam="1"' + (f.pamelding === 'ja' ? ' checked' : '') + '> Påmeldingsfrist: et kryss melder prosjektet på (Påmeldt)</label>' : '') +   // v36
+        (f['for'] === 'panelet' ? row('Hvem i panelet', segBtns('pgrupper', DL_PGROUPS, f.pgrupper || 'panel')) +   // v45
+          (f.pgrupper === 'velg' ? '<p class="empty">Du velger personene for hvert år: trykk Rediger på fristen på årssiden og velg «Bare i året».</p>' :
+            !adv && (f.psvar || 'ja') === 'ja' ? '<p class="empty">Bare de som har sagt ja. <button type="button" class="plink" data-dlk="adv" data-dlv="1">Avansert</button></p>' :
+            row('Svar på invitasjonen', segBtns('psvar', DL_PSVAR, f.psvar || 'ja'))) +
+          '<label class="check"><input type="checkbox" data-dlhon="1"' + (f.honorar === 'ja' ? ' checked' : '') + '> Koble til honorar: et kryss er svaret på om de vil ha honorar (Vil ha / Vil ikke), det samme som Honorar-kolonnen i Panelet</label>' : '') +
         row('Når', segBtns('hvordan', { fast: 'Fast dato hvert år', rel: 'Før eller etter noe' }, f.hvordan));
       if (f.hvordan === 'fast') {
         var m = String(f.fast || '').split('-');
@@ -2366,7 +2415,7 @@
           row('Regnet fra', segBtns('fra', refs, f.fra || 'dato'));
       }
       html += '<div class="grid2"><label class="f">Klokkeslett (valgfritt)' + timeInput('', f.tid || '', ' data-dlk="tid"') + '</label><label class="f">Notat<input type="text" data-dlk="notat" value="' + esc(f.notat || '') + '" placeholder="Valgfritt"></label></div>';
-      if (f['for'] === 'prosjekter' || f['for'] === 'sokere') {
+      if (['prosjekter', 'sokere', 'mentorer', 'panelet'].indexOf(f['for']) >= 0) {   // v45: + mentors and the panel
         html += '<div class="dl-q"><span class="dl-lab">Påminnelser til de som ikke har levert</span>' +
           '<label class="check"><input type="checkbox" data-dlon="paminnelse"' + (f.paminnelse !== '' ? ' checked' : '') + '> Påminnelse før fristen, <input type="number" min="0" class="dl-n" data-dlk="paminnelse" value="' + esc(f.paminnelse === '' ? '3' : f.paminnelse) + '" aria-label="Dager før"> dager før</label>' +
           '<label class="check"><input type="checkbox" data-dlon="purring"' + (f.purring !== '' ? ' checked' : '') + '> Purring etter fristen, <input type="number" min="0" class="dl-n" data-dlk="purring" value="' + esc(f.purring === '' ? '1' : f.purring) + '" aria-label="Dager etter"> dager etter</label>' +
@@ -2385,7 +2434,7 @@
         if (mode === 'aar') {
           var std = runDeadlineDates(r, s, false)[f.id];
           if (ownDate && ownDate !== std) own[f.id] = ownDate; else delete own[f.id];
-          st[f.id] = Object.assign({}, st[f.id] || {}, { utenom: out });
+          st[f.id] = Object.assign({}, st[f.id] || {}, { utenom: out }, f['for'] === 'panelet' && f.pgrupper === 'velg' ? { valgt: valgt } : {});   // v45
           closeDrawer();
           save('Runder', [{ id: r.id, frister: JSON.stringify(own), frist_status: JSON.stringify(st) }]).then(function () { toast('Lagret for ' + r.aar + '. Oppgaver og frister som regnes fra den, er flyttet.'); render(); });
           return;
@@ -2424,12 +2473,14 @@
       var b = e.target.closest('[data-dlk][data-dlv]'); if (!b) return;
       e.stopPropagation(); e.preventDefault();
       var k = b.dataset.dlk, v = b.dataset.dlv;
-      if (k === 'mode') mode = v; else if (k === 'uka' && v === 'n') f.uka = weeksOf(f.uka) > 1 ? f.uka : '2'; else f[k] = v;   // v28
+      if (k === 'mode') mode = v; else if (k === 'adv') adv = 1; else if (k === 'uka' && v === 'n') f.uka = weeksOf(f.uka) > 1 ? f.uka : '2'; else f[k] = v;   // v28
       draw();
     });
     box.addEventListener('input', function (e) {
       var el = e.target, k = el.dataset.dlk;
       if (el.dataset.dlpam) { f.pamelding = el.checked ? 'ja' : ''; return; }   // v36
+      if (el.dataset.dlhon) { f.honorar = el.checked ? 'ja' : ''; return; }   // v45
+      if (el.dataset.dlvalg) { var vid = el.dataset.dlvalg; valgt = valgt.filter(function (x) { return x !== vid; }); if (el.checked) valgt.push(vid); return; }
       if (el.dataset.dlout) {
         var id = el.dataset.dlout; out = out.filter(function (x) { return x !== id; }); if (!el.checked) out.push(id); return;
       }
@@ -6817,10 +6868,12 @@
     var go = put.length || add.length || del.length ? api('api_panelSave', { runde_id: r.id, put: put, add: add, del: del }).then(function (res) { applySave('Runder', res); return (res && res.added) || []; }) : Promise.resolve([]);
     return go.then(function (added) {
       var fin = state.d.Oppgaver.filter(function (t) { return t.runde_id === r.id && PANEL_GROUPS[t.gruppe] && openTask(t) && groupReached(t); });
+      var hmsg = '';
       return Promise.all(fin.map(function (t) { return celebrate(t.id); })).then(function () {
         return fin.length ? save('Oppgaver', fin.map(function (t) { return { id: t.id, status: 'Ferdig' }; })) : null;
-      }).then(function () {
+      }).then(function () { return honorarSettle(byId('Runder', r.id) || r).then(function (m) { hmsg = m; }); }).then(function () {   // v45
         var words = [msg || 'Lagret'];
+        if (hmsg) words.push(hmsg);
         if (added.length) words.push(added.map(function (n) { return shortPerson(n); }).join(', ') + ' er lagt på deltakerlisten');
         if (fin.length) words.push('«' + fin.map(function (t) { return t.tittel; }).join('», «') + '» er ferdig');
         toast(words.join('. ')); state.keepScroll = true;
@@ -6880,11 +6933,15 @@
     var next = panelNext(list, tal), wait = list.filter(function (p) { return panelSvar(p) === 'Venter'; });
     // v36: "Panelet er klart" (the linked task is done): only Ja and Venter are shown; the rest under "Vis alle".
     var klar = !tal && panelDone(r), showAll = !!(state.panAll && state.panAll[r.id]);
-    var hid = klar && !showAll ? all.filter(function (x) { var v = panelSvar(x.p); return v !== 'Ja' && v !== 'Venter'; }).length : 0;
-    if (hid) all = all.filter(function (x) { var v = panelSvar(x.p); return v === 'Ja' || v === 'Venter'; });
+    // v45: from the day after the event only Ja is shown (people who never answered go under "Vis alle" too),
+    // and the panel gets a Honorar column for the Ja people.
+    var over = !tal && runOver(r), hon = over, hs = hon ? honorarState(r) : null, noDays = over && !showAll;   // the days column is only for Venter
+    var keepV = function (v) { return v === 'Ja' || !over && v === 'Venter'; };
+    var hid = (klar || over) && !showAll ? all.filter(function (x) { return !keepV(panelSvar(x.p)); }).length : 0;
+    if (hid) all = all.filter(function (x) { return keepV(panelSvar(x.p)); });
     var cell = function (x, k, html, label) { return '<td data-l="' + label + '" data-pcell="' + esc(r.id + '|' + x.i + '|' + k) + '" title="Klikk for å endre">' + html + '</td>'; };
     return '<section class="panel"><h2><span>' + (tal ? 'Foredragsholdere' : 'Panelet') + '</span><button class="btn small" data-panedit="' + esc(r.id) + '||' + (tal ? 'taler' : '') + '">' + (tal ? '+ Foredragsholder' : '+ Panelmedlem') + '</button></h2>' + (tal ? '' : dupNote(r, 'p')) +   // v33
-      (list.length ? '<div class="meta">' + (klar ? '<span class="chip c-done">✓ Panelet er klart</span> ' : '') + yes + ' har sagt ja · ' + wait.length + ' venter på svar</div><div class="tablewrap"><table class="t ptab"><thead><tr><th>Navn</th><th>' + (tal ? 'Tema' : 'Kompetanse') + '</th><th>Valg</th><th>E-post sendt</th><th>Svar</th><th>Dager siden kontakt</th></tr></thead><tbody>' + all.map(function (x) {
+      (list.length ? '<div class="meta">' + (klar ? '<span class="chip c-done">✓ Panelet er klart</span> ' : '') + yes + ' har sagt ja' + (over ? '' : ' · ' + wait.length + ' venter på svar') + (hs && hs.ja.length ? ' · honorar: ' + (hs.left.length ? hs.left.length + ' har ikke svart' : 'alle har svart') : '') + '</div><div class="tablewrap"><table class="t ptab"><thead><tr><th>Navn</th><th>' + (tal ? 'Tema' : 'Kompetanse') + '</th><th>Valg</th><th>E-post sendt</th><th>Svar</th>' + (noDays ? '' : '<th>Dager siden kontakt</th>') + (hon ? '<th>Honorar</th>' : '') + '</tr></thead><tbody>' + all.map(function (x) {
         var p = x.p, sv = panelSvar(p), last = panelLast(p), days = last ? daysBetween(last, today()) : null, org = panelOrg(p);
         var late = days != null && days > panelDays() && sv !== 'Ja' && sv !== 'Nei';
         var komp = tal ? esc(p.kompetanse || '') : panelKomp(p).map(function (k) { return '<span class="chip c-na">' + esc(k) + '</span>'; }).join(' ');
@@ -6894,13 +6951,45 @@
           cell(x, 'valg', esc(p.valg || ''), 'Valg') +
           cell(x, 'sendt', p.sendt ? esc(fmtDate(p.sendt)) : '<span class="why">ikke sendt</span>', 'E-post sendt') +
           cell(x, 'svar', (sv ? '<span class="chip ' + (PANEL_SVAR[sv] || 'c-na') + '">' + esc(sv) + '</span>' : '') + (sv === 'Venter' && p.purres ? '<small class="why">purres ' + esc(fmtDate(p.purres)) + '</small>' : ''), 'Svar') +
-          '<td data-l="Dager siden kontakt" data-pcell="' + esc(r.id + '|' + x.i + '|sist') + '"' + (last ? ' title="Sist kontakt ' + esc(fmtDate(last)) + '"' : '') + '>' + (days != null && sv === 'Venter' ? '<span class="' + (late ? 'chip c-q' : '') + '">' + days + ' d</span>' : '') + '</td></tr>';   // v29: only for Venter
-      }).join('') + '</tbody></table></div>' + (klar && list.length > all.length || showAll && klar ? '<div class="row"><button type="button" class="plink" data-panall="' + esc(r.id) + '">' + (showAll ? 'Vis bare Ja og Venter' : 'Vis alle (' + list.length + ')') + '</button></div>' : '') : '<div class="empty">' + (tal ? 'Ingen foredragsholdere ennå. Legg dem inn her, så holder listen styr på hvem som har fått e-post, hvem som har svart og når de skal purres.' : 'Ingen i panelet ennå. Legg inn kandidatene her, så holder listen styr på hvem som har fått e-post, hvem som har svart og når de skal purres.') + '</div>') +
+          (noDays ? '' : '<td data-l="Dager siden kontakt" data-pcell="' + esc(r.id + '|' + x.i + '|sist') + '"' + (last ? ' title="Sist kontakt ' + esc(fmtDate(last)) + '"' : '') + '>' + (days != null && sv === 'Venter' ? '<span class="' + (late ? 'chip c-q' : '') + '">' + days + ' d</span>' : '') + '</td>') +   // v29: only for Venter; v45: not after the event
+          (hon ? (sv === 'Ja' ? cell(x, 'honorar', p.honorar === 'ja' ? '<span class="chip c-info">Vil ha</span>' : p.honorar === 'nei' ? '<span class="chip c-na">Vil ikke</span>' : '<span class="why">ikke svart</span>', 'Honorar') : '<td data-l="Honorar"></td>') : '') + '</tr>';   // v45
+      }).join('') + '</tbody></table></div>' + ((klar || over) && list.length > all.length || showAll && (klar || over) ? '<div class="row"><button type="button" class="plink" data-panall="' + esc(r.id) + '">' + (showAll ? (over ? 'Vis bare Ja' : 'Vis bare Ja og Venter') : 'Vis alle (' + list.length + ')') + '</button></div>' : '') : '<div class="empty">' + (tal ? 'Ingen foredragsholdere ennå. Legg dem inn her, så holder listen styr på hvem som har fått e-post, hvem som har svart og når de skal purres.' : 'Ingen i panelet ennå. Legg inn kandidatene her, så holder listen styr på hvem som har fått e-post, hvem som har svart og når de skal purres.') + '</div>') +
       '<div class="row wrap">' + (!tal && list.length ? (klar ? '<button class="btn small ghost" data-panklar="' + esc(r.id) + '|0">Åpne panelet igjen</button>' : '<button class="btn small" data-panklar="' + esc(r.id) + '|1">Panelet er klart</button>') : '') +
         (next.length && !klar ? '<button class="btn small" data-pansend="' + key + '">Send til de neste (' + next.length + ')</button>' : '') + (wait.length ? '<button class="btn small" data-panpurr="' + key + '">Purr dem som venter (' + wait.length + ')</button>' : '') +
         (tal ? '<button class="btn small ghost" data-invite="foredragsholder" data-id="' + esc(r.id) + '">Inviter foredragsholder</button>' : '') + '</div></section>';   // v28: moved from "Til denne aktiviteten"
   }
   // v36: the task that says the panel is done carries kobling "<runId>|panel". Done task = the list folds.
+  // ---- v45: honorar. Panel members who said Ja get Honorar (Vil ha / Vil ikke) from the event date. The task
+  // "Send honorar til administrasjonen" (kobling '<rid>|honorar', from the event's task list) shows who hasn't
+  // answered and closes itself when everyone has answered and nobody wants it. ----
+  function honorarState(r) {
+    var ja = panelOf(r).filter(function (e) { return e && e.navn && e.rolle !== 'taler' && panelSvar(e) === 'Ja'; });
+    return { ja: ja, left: ja.filter(function (e) { return e.honorar !== 'ja' && e.honorar !== 'nei'; }), want: ja.filter(function (e) { return e.honorar === 'ja'; }) };
+  }
+  function honorarTask(r) { return state.d.Oppgaver.find(function (t) { return t.runde_id === r.id && t.kobling === r.id + '|honorar'; }) || null; }
+  function honorarOk(r) { var h = honorarState(r), t = honorarTask(r); return !h.left.length && (!h.want.length || !t || !openTask(t)); }
+  function honorarSettle(r) {
+    var t = honorarTask(r), h = honorarState(r);
+    if (!t || !openTask(t) || !runOver(r) || h.left.length || h.want.length) return Promise.resolve('');
+    return save('Oppgaver', [{ id: t.id, status: 'Ikke aktuelt', notat: 'Ingen i panelet ville ha honorar.' }]).then(function () { return '«' + t.tittel + '» er lukket: ingen ville ha honorar'; });
+  }
+  function honorarNote(t) {
+    var r = byId('Runder', t.runde_id); if (!r) return '';
+    var h = honorarState(r);
+    if (h.left.length) return '<span class="chip c-q" title="' + esc(h.left.map(function (e) { return shortPerson(e.navn); }).join(', ')) + '">Venter på svar fra ' + h.left.length + '</span>';
+    return '<span class="chip c-done">Klar' + (h.want.length ? ': ' + h.want.length + ' vil ha honorar' : '') + '</span>';
+  }
+  // A tick on a deadline linked to honorar: pick the answer.
+  function honorarPick(rid, key) {
+    var r = byId('Runder', rid), e = r && panelOf(r).find(function (x) { return panelKey(x) === key; }); if (!e) return;
+    var b = function (v, label) { return '<button type="button" class="btn' + ((e.honorar || '') === v ? ' primary' : '') + '" data-honset="' + esc(rid + '|' + v + '|' + key) + '">' + label + '</button>'; };
+    openDrawer('<h2>Honorar: ' + esc(e.navn) + '</h2><p class="empty">Vil ' + esc(shortPerson(e.navn)) + ' ha honorar? Svaret vises også i Honorar-kolonnen i Panelet.</p><div class="row wrap">' + b('ja', 'Vil ha') + b('nei', 'Vil ikke') + b('', 'Ikke svart') + '</div>', null);
+  }
+  function honorarSet(arg) {
+    var a = arg.split('|'), r = byId('Runder', a[0]), key = a.slice(2).join('|'), list = r ? panelOf(r) : [], e = list.find(function (x) { return panelKey(x) === key; }); if (!e) return;
+    e.honorar = a[1]; e.honorar_dato = a[1] ? today() : '';
+    state.keepScroll = true; savePanel(r, list, a[1] ? shortPerson(e.navn) + (a[1] === 'ja' ? ' vil ha honorar' : ' vil ikke ha honorar') : 'Honorar: ikke svart');
+  }
   function panelTask(r) { return state.d.Oppgaver.find(function (t) { return t.runde_id === r.id && t.kobling === r.id + '|panel'; }) || null; }
   function panelDone(r) { var t = panelTask(r); return !!t && t.status === 'Ferdig'; }
   function panelKlar(arg) {
@@ -6926,6 +7015,7 @@
     var a = td.dataset.pcell.split('|'), r = byId('Runder', a[0]), list = panelOf(r), i = Number(a[1]), k = a[2], p = list[i]; if (!p) return;
     var ctl;
     if (k === 'svar') ctl = '<select aria-label="Svar">' + options(['Venter', 'Ja', 'Nei'], p.svar || '', '–') + '</select>';
+    else if (k === 'honorar') ctl = '<select aria-label="Honorar">' + option('', p.honorar || '', 'Ikke svart') + option('ja', p.honorar || '', 'Vil ha') + option('nei', p.honorar || '', 'Vil ikke') + '</select>';   // v45
     else if (k === 'valg') { var vl = panelValg(); if (p.valg && vl.indexOf(p.valg) < 0) vl = vl.concat([p.valg]); ctl = '<select aria-label="Valg">' + options(vl, p.valg || '', '–') + '</select>'; }
     else ctl = dateInput('', p[k] || (k === 'sist' ? panelLast(p) : ''), ' aria-label="' + (k === 'sist' ? 'Sist kontakt' : 'E-post sendt') + '"');   // v29: dd.mm.åååå
     td.innerHTML = ctl;
@@ -6940,6 +7030,7 @@
       if (!okDate(nv) && el.classList.contains('dt')) return;   // v29: the box is marked and the toast says how to write it
       done = true;
       if (k === 'svar' && !p.svar && nv === 'Venter' && !p.sendt) p.sendt = today();   // v30
+      if (k === 'honorar') p.honorar_dato = nv ? today() : '';   // v45
       p[k] = nv;
       if ((k === 'sendt' || k === 'sist') && p[k] && !p.svar) p.svar = 'Venter';   // (21)
       state.keepScroll = true; savePanel(r, list, 'Lagret');
@@ -7585,7 +7676,10 @@
   }
   // The steps you mark yourself (panels + Generelt); the task step is green when no task is open.
   function eaSteps(r, s) { return eaPanels(r, s).map(function (p) { return p.k; }).concat(['gen']); }
-  function eaLeft(r, s) { var m = eaMarks(r); return eaSteps(r, s).filter(function (k) { return !m[k]; }).length + (runOpenTasks(r).length ? 1 : 0); }
+  // v45: the Panelet step is green only when it is marked and the honorar is settled (everyone with Ja has answered,
+  // and "Send honorar til administrasjonen" is done if someone wants it).
+  function eaGreen(r, k, m) { return !!m[k] && (k !== 'panel' || honorarOk(r)); }
+  function eaLeft(r, s) { var m = eaMarks(r); return eaSteps(r, s).filter(function (k) { return !eaGreen(r, k, m); }).length + (runOpenTasks(r).length ? 1 : 0); }
   // Finished = off Oversikt. A year with no Runder.etterarbeid was marked by hand (before v44, or with Rediger → Status)
   // and counts as done; the daily run gives the years it marks gjennomført an empty etterarbeid ('{}').
   function runDone(r) {
@@ -7600,14 +7694,16 @@
     var draft = (state.eaDraft = state.eaDraft || {})[r.id] = (state.eaDraft[r.id] || {});
     var marks = eaMarks(r), open = runOpenTasks(r), panels = eaPanels(r, s);
     var steps = [['tasks', 'Oppgaver som gjenstår' + (open.length ? ' (' + open.length + ')' : ''), !open.length]]
-      .concat(panels.map(function (p) { return [p.k, p.n, !!marks[p.k]]; }), [['gen', 'Generelt', !!marks.gen]]);
+      .concat(panels.map(function (p) { return [p.k, p.n, eaGreen(r, p.k, marks)]; }), [['gen', 'Generelt', !!marks.gen]]);
     var left = steps.filter(function (x) { return !x[2]; }).length;
     var stepBox = function (k, label) {
-      if (marks[k]) return '<div class="ea-next on"><span><b>✓ Gjennomgått</b> ' + esc(fmtDate(marks[k])) + '</span>' + expHtml(s, k === 'gen' ? '' : 'panel:' + k).replace(/<details[\s\S]*<\/details>/, '') +
+      var hwait = k === 'panel' && !honorarOk(r) ? (function () { var h = honorarState(r); return h.left.length ? 'Venter på honorarsvar fra ' + h.left.map(function (e) { return shortPerson(e.navn); }).join(', ') : '«Send honorar til administrasjonen» er ikke ferdig'; })() : '';   // v45
+      if (marks[k]) return '<div class="ea-next' + (hwait ? '' : ' on') + '"><span><b>✓ Gjennomgått</b> ' + esc(fmtDate(marks[k])) + (hwait ? ' · blir grønt når honoraret er ordnet: ' + esc(hwait) : '') + '</span>' + expHtml(s, k === 'gen' ? '' : 'panel:' + k).replace(/<details[\s\S]*<\/details>/, '') +
         '<button type="button" class="btn small ghost" data-eamark="' + esc(r.id + '|' + k + '|0') + '">Åpne igjen</button></div>';
       return '<div class="ea-next"><label class="f ea-note"><span>' + esc(label) + '</span><textarea data-eanote="' + esc(r.id + '|' + k) + '" placeholder="Hva fungerte, hva bør gjøres annerledes? (kan stå tom)">' + esc(draft[k] || '') + '</textarea></label>' +
         '<div class="row wrap">' + (k === 'sjekk' && slTasks(r).length ? '<button type="button" class="btn small" data-easlmal="' + esc(r.id) + '">Bruk sjekklistene fra ' + esc(r.aar) + ' som mal</button>' : '') +
         (k === 'panel' || k === 'talere' ? '<button type="button" class="btn small" data-act="reviewpanel" data-id="' + esc(r.id) + '">Vurder ' + (k === 'panel' ? 'panelet' : 'foredragsholderne') + '</button>' : '') +
+        (hwait ? '<p class="empty">Blir grønt når honoraret er ordnet: ' + esc(hwait) + '.</p>' : '') +
         '<button type="button" class="btn small primary" data-eamark="' + esc(r.id + '|' + k + '|1') + '">Merk som gjennomgått</button></div></div>';
     };
     return '<div class="top"><div class="ptitle"><div class="short"><a href="#hendelser">Aktiviteter</a> / <button class="plink" data-go="runde/' + esc(r.id) + '">' + esc(runName(r)) + '</button></div><h1>Etterarbeid: ' + esc(runName(r)) + '</h1>' +
@@ -7626,7 +7722,7 @@
     var jobs = [];
     if (on && note) jobs.push(save('Erfaringer', [{ serie_id: seriesRoot(s), runde_id: r.id, aar: r.aar, tekst: note, hvorfor: '', fest_til: k === 'gen' ? '' : 'panel:' + k, endring: '', skjult: 'nei', opprettet: today() }]));
     r.etterarbeid = JSON.stringify(m);
-    var all = !eaSteps(r, s).some(function (x) { return !m[x]; }) && !runOpenTasks(r).length;
+    var all = !eaSteps(r, s).some(function (x) { return !eaGreen(r, x, m); }) && !runOpenTasks(r).length;   // v45
     var row = { id: r.id, etterarbeid: r.etterarbeid };
     if (all && r.status !== 'ferdig') row.status = 'ferdig';
     else if (!all && r.status === 'ferdig') row.status = 'gjennomført';
@@ -8130,6 +8226,7 @@
     if (ds.fladd) { var fa = ds.fladd.split('|'), far = byId('Runder', fa[0]); editTask(null, { runde_id: fa[0], aar: far ? far.aar : '', delmaal: fa.slice(1).join('|'), liste: '', fase: 'Felles' }); return; }
     if (ds.avknew) { var anr = byId('Runder', ds.avknew); editTask(null, { type: 'avklaring', runde_id: ds.avknew, aar: anr ? anr.aar : '', liste: '' }); return; }
     if (ds.pcell) { panelCellEdit(el); return; }   // v28
+    if (ds.honset !== undefined) { honorarSet(ds.honset); return; }   // v45
     if (ds.panedit !== undefined) { editPanelist(ds.panedit); return; }
     // v27: pitch slots and per-project milepæl deadlines
     if (ds.slotedit) { editSlots(ds.slotedit); return; }

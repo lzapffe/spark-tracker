@@ -3,6 +3,24 @@
 All notable changes to SPARK-tracker, newest first. Dates are when the version was built.
 "Page" = the files in this repository; "back end" = `Kode.gs` in Apps Script.
 
+## v45 – 7 December 2026 (page + back end)
+
+### Added
+- **Honorar column in Panelet** (not for Foredragsholdere), shown from the day of the event for everyone who said Ja: *ikke svart* / **Vil ha** / **Vil ikke**. Click the cell to set it. The line above the table says how many have not answered.
+- **Two tasks in the event's task list:** "Spør om honorar" (the day after the event) and "Send honorar til administrasjonen" (no date). The second shows **"Venter på svar fra N"** until everyone with Ja has answered, then **"Klar: N vil ha honorar"**. It closes itself (Ikke aktuelt) if nobody wants honorar.
+- **Deadlines for Panelet:** "For hvem" has a new choice **Panelet**, with *Panelistene / Foredragsholderne / Begge / Velg personer* (Velg personer: tick who for each year under Rediger → Bare i <år>). By default only people who said Ja count; **Avansert** gives *Alle kontaktet / Ikke svart / Sa nei / Alle på listen*.
+- **Koble til honorar** on a Panelet deadline: a person counts as done when they have an honorar answer. Clicking a name on the deadline asks Vil ha / Vil ikke, and it is the same answer as the Honorar column.
+- **Deadlines for Mentorene** now list one tick per mentor on the active projects. Panelet and Mentorene deadlines also get reminders, purring, the e-mail list and follow-up tasks.
+
+### Changed
+- **Panelet after the event:** from the day after the event the main view shows only people who said Ja. People who were contacted but never answered are under **Vis alle**, with Nei and Ikke kontaktet. Nothing is deleted. The "Dager siden kontakt" column is left out then (it was only for Venter).
+- **Etterarbeid:** the Panelet step turns green only when it is marked **and** everyone with Ja has an honorar answer **and** "Send honorar til administrasjonen" is done (when someone wants honorar).
+
+### Back end (Kode.gs)
+- Task list lines can have `kobling: honorar` (the task gets `kobling` "<year id>|honorar").
+- `migrateV45_` (run `setup` once): activities with a panel get the two honorar lines at the top of their task list, and their years that are not finished get the two tasks now.
+- Follow-up tasks and the year document handle Panelet and Mentorene deadlines (names instead of IDs, honorar answers).
+
 ## v44 – 3 December 2026 (page + back end)
 
 ### Added
