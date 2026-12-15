@@ -20,10 +20,15 @@
   var URL_KEY = 'spark_url', APP_KEY = 'spark_key', THEME_KEY = 'spark_theme', VIEW_KEY = 'spark_projview';
   var PHASES = ['Søknad', '1. år', '2. år', 'Avslutning', 'Arkivert'];
   var ACTIVE = ['1. år', '2. år', 'Avslutning'];
-  var STEPS = ['Søknad mottatt', 'Prioritert av fakultetet', 'Pitch', 'Rektoratets vedtak', 'Takket ja'];
+  // v46: the steps can be changed under Automatikk (Innstillinger.sokersteg, JSON list). The last step = admitted,
+  // waiting for the start date ("Tatt opp"); the step before it has "Ta opp i programmet". STEPS is refilled at each render.
+  var STEPS_DEFAULT = ['Søknad mottatt', 'Prioritert av fakultetet', 'Pitch', 'Rektoratets vedtak', 'Tatt opp'];
+  var STEPS = STEPS_DEFAULT.slice();
   // v35: old names in the sheet. Fase 2 is gone: those applicants show under Prioritert av fakultetet.
   var OLD_STEPS = { 'Fase 1': 'Søknad mottatt', 'Prioritert av fakultet': 'Prioritert av fakultetet', 'Fase 2': 'Prioritert av fakultetet' };
-  function stepOf(s) { var st = (s && s.steg) || STEPS[0]; return OLD_STEPS[st] || st; }
+  function stepOf(s) { var st = (s && s.steg) || STEPS[0]; if (st === 'Takket ja' && STEPS.indexOf(st) < 0) return STEPS[STEPS.length - 1]; return OLD_STEPS[st] || st; }   // v46: Takket ja = the last step
+  function syncSteps() { var l = jsonOf(((state.d && state.d.Innstillinger) || {}).sokersteg, null); l = Array.isArray(l) && l.length >= 2 ? l : STEPS_DEFAULT; STEPS.length = 0; l.forEach(function (x) { STEPS.push(String(x)); }); }
+  function pitchStep() { return STEPS.filter(function (x) { return /pitch/i.test(x); })[0] || 'Pitch'; }
   var STATUSES = ['Ikke startet', 'Pågående', 'Venter på', 'Ferdig', 'Ikke aktuelt'];
   function statusLabel(st) { return st === 'Ikke aktuelt' ? 'Ikke aktuelt i år' : st; }   // v25: shown text only
   var FACULTIES = ['HF', 'JUS', 'MED', 'MN', 'OD', 'SV', 'TF', 'UV', 'Museum', 'Senter', 'Annet'];
@@ -127,7 +132,7 @@
     if (!quiet) $('main').innerHTML = '<div class="loading">Henter data …</div>';
     return api('api_getData').then(function (d) {
       // Tabs added in v8 (empty until setup() has been run after the update).
-      ['Budsjett', 'Utgifter', 'Maler', 'Fasehistorikk', 'Typemaler', 'Agendaer', 'Erfaringer'].forEach(function (k) { d[k] = d[k] || []; });
+      ['Budsjett', 'Utgifter', 'Maler', 'Fasehistorikk', 'Typemaler', 'Agendaer', 'Erfaringer', 'Automatikk'].forEach(function (k) { d[k] = d[k] || []; });
       state.d = d; state.loadedAt = Date.now(); state.loadedDay = localDay();   // v31: for the morning refresh
       $('connect').hidden = true; $('shell').hidden = false; $('fab').hidden = false;
       render();
@@ -230,11 +235,12 @@
     if (t.type === 'epost') meta.push('<span class="chip c-info">E-post</span>');
     if (t.type === 'notater') meta.push('<span class="chip c-na">Notater</span>');
     var gline = t.gruppe && openTask(t) && !isLocked(t) && t.status !== 'Venter på';   // v21: buttons per member instead of the chip
-    if (t.gruppe && !gline) { var mem = taskMembers(t), tk = taskTicks(t); meta.push('<span class="chip c-info">' + esc(TASK_GROUPS[t.gruppe] || t.gruppe) + ' · ' + mem.filter(function (x) { return tk[x.id]; }).length + '/' + taskNeed(t, mem) + '</span>'); }
+    if (t.gruppe && !gline) { var mem = taskMembers(t), tk = taskTicks(t); meta.push('<span class="chip c-info">' + esc(TASK_GROUPS[t.gruppe] || (t.gruppe === 'valgte' ? 'Søkere' : t.gruppe)) + ' · ' + mem.filter(function (x) { return tk[x.id]; }).length + '/' + taskNeed(t, mem) + '</span>'); }
     if (q && (t.auto_svar || avkWho(t))) meta.push(t.auto_svar ? '<span>fylles fra året</span>' : '<span>spør: ' + personLink(avkWho(t), 'spor') + '</span>');
     var cl = t.sjekkliste ? JSON.parse(t.sjekkliste) : [];
     if (slKey(t)) meta.push(slBar(t));   // v41: a checklist task shows a bar
     else if (t.kobling && /\|honorar$/.test(t.kobling) && openTask(t)) meta.push(honorarNote(t));   // v45
+    if (!t.gruppe && t.prosjekt_id && /^wf:/.test(t.kobling || '') && openTask(t)) { var wh = wfMailHref(wfRuleOf(t), byId('Søkere', t.prosjekt_id) || byId('Prosjekter', t.prosjekt_id)); if (wh) meta.push('<a class="plink" href="' + esc(wh) + '">✉ Skriv e-post</a>'); }   // v46
     else if (cl.length) meta.push(cl.filter(function (x) { return x.ferdig; }).length + '/' + cl.length);
     var pd = !t.frist && openTask(t) ? provDue(t) : '';
     var dateTxt = t.frist ? fmtDate(t.frist) : pd ? '~ ' + fmtDateW(pd) : '';
@@ -333,10 +339,11 @@
   }
 
   function render() {
+    syncSteps();   // v46
     renderNav();
     var pages = { oversikt: pageOverview, oppgaver: pageTasks, prosjekter: pageProjects, prosjekt: pageProject, sokere: pageApplicants, progress: pageProgress, innboks: pageInbox, innstillinger: pageSettings,
       fase: pagePhase, maned: pageMonth, kalender: pageCalendar, hendelser: pageEvents, serie: pageSeries, runde: pageRun, gjennomgang: pageReview, uke: pageWeek, status: pageProjects, kunnskap: pageKnowledge, sok: pageSearch,
-      tidslinje: pageTimeline, arbeidsflyt: pageWorkflow, statistikk: pageStats, budsjett: pageBudget, maler: pageTemplates, frister: pageDeadlines, rundeoppg: pageRunTasks, etterarbeid: pageAfterwork, personer: pagePeople, person: pagePerson };
+      tidslinje: pageTimeline, arbeidsflyt: pageWorkflow, automatikk: pageAutomation, statistikk: pageStats, budsjett: pageBudget, maler: pageTemplates, frister: pageDeadlines, rundeoppg: pageRunTasks, etterarbeid: pageAfterwork, personer: pagePeople, person: pagePerson };
     state.dmc = {};   // v19: delmål per year, worked out again for each drawing
     var keep = state.keepScroll ? window.scrollY : 0; state.keepScroll = false;
     ($('main').innerHTML = (pages[state.view] || pageOverview)());
@@ -708,7 +715,7 @@
     var inYear = d.Søkere.filter(function (s) { return s.soknadsaar === year; });
     var active = inYear.filter(function (s) { return s.status === 'Aktiv' || !s.status; });
     var closed = inYear.filter(function (s) { return s.status && s.status !== 'Aktiv'; });
-    var tools = '<select id="fSyear">' + options(years, year) + '</select><button class="btn primary" data-act="newapplicant">Ny søker</button>';
+    var tools = '<select id="fSyear">' + options(years, year) + '</select><a class="btn ghost" href="#automatikk">Automatikk</a><button class="btn primary" data-act="newapplicant">Ny søker</button>';   // v46
 
     var board = '<div class="board">' + STEPS.map(function (st) {
       var l = active.filter(function (s) { return (stepOf(s)) === st; });
@@ -723,12 +730,15 @@
       }).join('') + '</table></div>' : '<div class="empty">Ingen ennå.</div>') + '</section>';
   }
   function applicantCard(s) {
-    var i = STEPS.indexOf(stepOf(s));
+    var i = STEPS.indexOf(stepOf(s)), last = STEPS.length - 1;
     var open = state.d.Oppgaver.filter(function (t) { return t.prosjekt_id === s.id && openTask(t); }).length;
+    // v46: "→ next step" up to the decision step, which has "Ta opp i programmet"; the last step shows the start date.
+    var main = i === last ? '<span class="chip c-done">' + (s.startdato ? 'starter ' + esc(fmtDate(s.startdato)) : 'startdato mangler') + '</span><button class="btn small ghost" data-admit="' + esc(s.id) + '">Endre startdato</button>' :
+      i === last - 1 ? '<button class="btn small" data-admit="' + esc(s.id) + '">Ta opp i programmet</button>' :
+      '<button class="btn small" data-step="' + esc(s.id) + '">→ ' + esc(STEPS[i + 1]) + '</button>';
     return '<div class="acard"><b>' + esc(s.kortnavn) + '</b><div class="empty">' + esc([s.fakultet, s.leder].filter(Boolean).join(' · ')) + (open ? ' · ' + open + ' oppgaver' : '') + '</div>' +
-      '<div class="row">' + (i < STEPS.length - 1 ? '<button class="btn small" data-step="' + esc(s.id) + '">→ ' + STEPS[i + 1] + '</button>' : '') +
-      '<button class="btn small" data-edit-applicant="' + esc(s.id) + '">Åpne</button></div>' +
-      '<div class="row"><button class="btn small primary" data-admit="' + esc(s.id) + '">Ta opp i programmet</button><button class="btn small danger" data-decline="' + esc(s.id) + '">Avslå</button></div></div>';
+      '<div class="row">' + main + '<button class="btn small" data-edit-applicant="' + esc(s.id) + '">Åpne</button></div>' +
+      '<div class="row"><button class="btn small danger" data-decline="' + esc(s.id) + '">Avslå</button></div></div>';
   }
 
 
@@ -1106,6 +1116,7 @@
     if (g === 'personer') return whoList(t && t.personer).map(function (n) { return { id: n, kortnavn: shortPerson(n) }; });
     if (PANEL_GROUPS[g]) { var r = t && runOf(t); return r ? panelOf(r).filter(function (p) { return (p.rolle === 'taler') === (g === 'talere'); }).map(function (p) { return { id: p.id, kortnavn: shortPerson(p.navn), p: p }; }) : []; }
     if (g === 'sokere') return d.Søkere.filter(function (a) { return a.soknadsaar === (aar || today().slice(0, 4)) && (a.status === 'Aktiv' || !a.status); });
+    if (g === 'valgte') return ids(t && t.personer).map(function (id) { var x = byId('Søkere', id) || byId('Prosjekter', id); return x ? { id: id, kortnavn: x.kortnavn || id, s: x } : null; }).filter(Boolean);   // v46
     if (!TASK_GROUPS[g]) return [];
     return d.Prosjekter.filter(function (p) { return g === 'p1' ? p.fase === '1. år' : g === 'p2' ? p.fase === '2. år' : ACTIVE.indexOf(p.fase) >= 0; });
   }
@@ -1126,6 +1137,7 @@
       '<div class="gt-b">' + mem.map(function (x) {
         var on = !!tk[x.id], no = x.p && x.p.svar === 'Nei';
         return '<span class="gt-m"><button type="button" class="gt-btn' + (no ? ' no' : '') + '" data-gtick="' + esc(t.id + '|' + x.id) + '" aria-pressed="' + on + '"' + (no ? ' title="Har sagt nei"' : '') + '>' + (on ? '✓ ' : '') + esc(x.kortnavn) + '</button>' +
+          (t.gruppe === 'valgte' && !on ? wfMailBtn(t, x.s) : '') +   // v46
           (x.p && t.teller !== 'ja' && !on && x.p.epost ? '<button type="button" class="gt-mail" data-gmail="' + esc(t.id + '|' + x.id) + '" aria-label="Skriv e-post til ' + esc(x.p.navn) + '" title="Skriv e-post (merkes som sendt)">✉</button>' : '') + '</span>';
       }).join('') + '</div>' + koblingText(t);
   }
@@ -1179,7 +1191,7 @@
     var opens = id ? dependents(id).map(function (x) { return x.id; }) : [];
     var openCands = sortTasks(unlockCandidates(t, id));
     var gjSeg = '<span class="seg">' + [['gen', 'Generell'], ['pro', 'Ett prosjekt'], ['grp', 'En gruppe']].map(function (x) { return '<button type="button" data-gj="' + x[0] + '" aria-pressed="' + (gj === x[0]) + '">' + x[1] + '</button>'; }).join('') + '</span>';
-    var grpSeg = '<span class="seg wrap">' + Object.keys(TASK_GROUPS).filter(function (k) { return !PANEL_GROUPS[k] || t.runde_id; }).map(function (k) { return '<button type="button" data-grp="' + k + '" aria-pressed="' + (grp === k) + '">' + esc(TASK_GROUPS[k]) + '</button>'; }).join('') + '</span>';
+    var grpSeg = '<span class="seg wrap">' + Object.keys(TASK_GROUPS).filter(function (k) { return !PANEL_GROUPS[k] || t.runde_id; }).concat(t.gruppe === 'valgte' ? ['valgte'] : []).map(function (k) { return '<button type="button" data-grp="' + k + '" aria-pressed="' + (grp === k) + '">' + esc(TASK_GROUPS[k] || 'Valgte søkere') + '</button>'; }).join('') + '</span>';   // v46: + valgte
     var memberBox = function () {
       if (grp === 'personer') return peopleField('Personer', 'personer', t.personer) + '<p class="empty">Du krysser av for hver person med knappene på oppgaven.</p>';
       if (PANEL_GROUPS[grp]) {
@@ -1187,7 +1199,7 @@
         return '<div class="f"><span>Teller</span><span class="seg">' + [['sendt', 'Har fått e-post'], ['ja', 'Har sagt ja']].map(function (x) { return '<button type="button" data-teller="' + x[0] + '" aria-pressed="' + (teller === x[0]) + '">' + x[1] + '</button>'; }).join('') + '</span></div>' +
           '<p class="empty">' + (pl.length ? 'Følger listen ' + (grp === 'talere' ? 'Foredragsholdere' : 'Panel') + ' på året: ' + esc(pl.map(function (x) { return x.kortnavn; }).join(', ')) + '.' : 'Listen ' + (grp === 'talere' ? 'Foredragsholdere' : 'Panel') + ' på året er tom. Navnene kommer på oppgaven når du legger dem inn der.') + '</p>';
       }
-      var all = taskGroupAll(grp, t.aar);
+      var all = taskGroupAll(grp, t.aar, t);   // v46: 'valgte' reads the task's own list
       if (!all.length) return '<span class="empty">Ingen i denne gruppen nå.</span>';
       return '<details class="unl"' + (out.length || Object.keys(ticks).length ? ' open' : '') + '><summary class="group-h">Avansert: hvem og hvem som er ferdige</summary><div class="cl grp-list"><span class="group-h">Hvem den gjelder (fjern haken for å ta bort et prosjekt) · ferdig for</span>' + all.map(function (x) {
         return '<div class="grp-row"><label><input type="checkbox" data-gin="' + esc(x.id) + '"' + (out.indexOf(x.id) < 0 ? ' checked' : '') + '> ' + esc(x.kortnavn) + '</label><label class="dm-m"><input type="checkbox" data-gdone="' + esc(x.id) + '"' + (ticks[x.id] ? ' checked' : '') + '> ferdig</label></div>';
@@ -1229,10 +1241,10 @@
         var newCl = cl.map(function (c, i) { return { tekst: c.tekst, ferdig: !!form.querySelector('[name="cl' + i + '"]').checked }; });
         (val(form, 'nycl') || '').split('\n').map(function (s) { return s.trim(); }).filter(Boolean).forEach(function (s) { newCl.push({ tekst: s, ferdig: false }); });
         var isProjGrp = gj === 'grp' && PROJECT_GROUPS[grp];
-        var row = { tittel: val(form, 'tittel'), prosjekt_id: gj === 'pro' ? val(form, 'prosjekt_id') : '', gruppe: gj === 'grp' ? grp : '', utenom: isProjGrp ? out.join(',') : '',
+        var row = { tittel: val(form, 'tittel'), prosjekt_id: gj === 'pro' ? val(form, 'prosjekt_id') : '', gruppe: gj === 'grp' ? grp : '', utenom: isProjGrp || gj === 'grp' && grp === 'valgte' ? out.join(',') : '',
           avkrysset: gj === 'grp' && !PANEL_GROUPS[grp] && Object.keys(ticks).length ? JSON.stringify(ticks) : '',
-          personer: gj === 'grp' && grp === 'personer' ? val(form, 'personer') : '', trenger: gj === 'grp' ? val(form, 'trenger') : '', teller: gj === 'grp' && PANEL_GROUPS[grp] ? teller : '',
-          kobling: isProjGrp && grp !== 'sokere' ? val(form, 'kobling') || '' : /\|panel$|\|ck\|/.test(t.kobling || '') ? t.kobling : '',   // v27 (d); v36: keeps the "Panelet er klart" link; v41: and a checklist's
+          personer: gj === 'grp' && grp === 'personer' ? val(form, 'personer') : gj === 'grp' && grp === 'valgte' ? t.personer || '' : '',   // v46 trenger: gj === 'grp' ? val(form, 'trenger') : '', teller: gj === 'grp' && PANEL_GROUPS[grp] ? teller : '',
+          kobling: isProjGrp && grp !== 'sokere' ? val(form, 'kobling') || '' : /\|panel$|\|ck\||\|honorar$|^wf:/.test(t.kobling || '') ? t.kobling : '',   // v46: also honorar (v45) and Automatikk tasks   // v27 (d); v36: keeps the "Panelet er klart" link; v41: and a checklist's
           type: val(form, 'type'), status: val(form, 'status'), liste: val(form, 'liste'), spor: val(form, 'spor'),
           frist: val(form, 'frist'), fase: val(form, 'fase'), venter_paa: val(form, 'venter_paa'), oppfolging: val(form, 'oppfolging'), notat: val(form, 'notat'),
           sjekkliste: newCl.length ? JSON.stringify(newCl) : '' };
@@ -1489,10 +1501,11 @@
       field('Prosjekttittel', 'tittel', s.tittel) +
       '<div class="grid2">' + field('Fakultet', 'fakultet', '', 'select', options(FACULTIES, s.fakultet || '', '–')) + field('Institutt/enhet', 'enhet', s.enhet) +
         '<label class="f">Prosjektleder<input type="text" name="leder" list="pkList" autocomplete="off" value="' + esc(s.leder || '') + '"></label>' + field('E-post', 'epost', s.epost) +
-        field('Steg', 'steg', '', 'select', options(STEPS, stepOf(s))) + field('Status', 'status', '', 'select', options(['Aktiv', 'Opptatt', 'Avslått', 'Trukket'], s.status || 'Aktiv')) + '</div>' +
+        field('Steg', 'steg', '', 'select', options(STEPS, stepOf(s))) + field('Status', 'status', '', 'select', options(['Aktiv', 'Opptatt', 'Avslått', 'Trukket'], s.status || 'Aktiv')) +
+        field('Startdato (når søkeren er tatt opp)', 'startdato', s.startdato || '', 'date') + '</div>' +   // v46
       field('Merknader', 'merknader', s.merknader, 'textarea') + peopleDatalist() + actions(),
       function (form) {
-        var row = {}; ['kortnavn', 'soknadsaar', 'tittel', 'fakultet', 'enhet', 'leder', 'epost', 'steg', 'status', 'merknader'].forEach(function (k) { row[k] = val(form, k); });
+        var row = {}; ['kortnavn', 'soknadsaar', 'tittel', 'fakultet', 'enhet', 'leder', 'epost', 'steg', 'status', 'merknader', 'startdato'].forEach(function (k) { row[k] = val(form, k); });
         if (!row.kortnavn) { toast('Skriv et kortnavn'); return; }
         ensurePeople([{ navn: row.leder, epost: row.epost, enhet: row.enhet }]);   // v22
         if (id) row.id = id;
@@ -1512,22 +1525,143 @@
   }
 
   // Admit an applicant.
+  // v46: "Ta opp i programmet" moves the applicant to the last step with a start date. The daily run makes the project
+  // on that date (a date today or earlier: at once). Until then it is not among the projects.
   function admit(id) {
-    var s = byId('Søkere', id);
-    openDrawer('<h2>Ta opp i programmet: ' + esc(s.kortnavn) + '</h2><p class="empty">Søkeren blir et fullt prosjekt i «1. år», med samme notater og oppgaver. Oppgavene for 1. år lages med frister regnet fra startdatoen.</p>' +
-      field('Startdato', 'start', (Number(today().slice(0, 4)) + 1) + '-01-01', 'date') +
-      '<div class="actions"><span></span><span><button type="button" class="btn ghost" data-close>Avbryt</button> <button class="btn primary" type="submit">Ta opp i programmet</button></span></div>',
-      function (form) { closeDrawer(); run('api_admit', { id: id, startdato: val(form, 'start') }, s.kortnavn + ' er tatt opp').then(function () { location.hash = '#prosjekt/' + id; }); });
+    var s = byId('Søkere', id); if (!s) return;
+    var lastStep = STEPS[STEPS.length - 1], already = stepOf(s) === lastStep;
+    openDrawer('<h2>' + (already ? 'Startdato: ' : 'Ta opp i programmet: ') + esc(s.kortnavn) + '</h2><p class="empty">Søkeren flyttes til «' + esc(lastStep) + '» og blir et prosjekt i «1. år» på startdatoen, med samme notater og oppgaver. Oppgavene for 1. år får frister regnet fra startdatoen. Fram til da er den ikke med blant prosjektene.</p>' +
+      field('Startdato', 'start', s.startdato || (Number(today().slice(0, 4)) + 1) + '-01-01', 'date') +
+      '<div class="actions"><span></span><span><button type="button" class="btn ghost" data-close>Avbryt</button> <button class="btn primary" type="submit">' + (already ? 'Lagre' : 'Ta opp i programmet') + '</button></span></div>',
+      function (form) {
+        var start = val(form, 'start'); if (!start) { toast('Velg en startdato'); return; }
+        closeDrawer();
+        var before = { steg: s.steg || STEPS[0], startdato: s.startdato || '' };
+        s.steg = lastStep; s.startdato = start; sqPut('Søkere', { id: id, steg: lastStep, startdato: start });
+        var u = already ? null : wfRun('opptak', [id]);
+        state.keepScroll = true; render();
+        if (start <= today()) { sqFlush().then(function () { return run('api_admit', { id: id, startdato: start }, s.kortnavn + ' er tatt opp'); }).then(function () { location.hash = '#prosjekt/' + id; }); return; }
+        toast(already ? 'Startdatoen er ' + fmtDate(start) : s.kortnavn + ' er tatt opp, starter ' + fmtDate(start) + wfMsg(u), function () { sqUndo(id, before, u); });
+      });
   }
 
   // Decline or withdraw an applicant.
+  // v46: one click. Avslått at once (saved in the background), Angre in the message; Trukket is set under Åpne → Status.
   function decline(id) {
-    var s = byId('Søkere', id);
-    openDrawer('<h2>Avslutt ' + esc(s.kortnavn) + '</h2><p class="empty">Søkeren flyttes til «Avsluttet» for dette året. Ingenting slettes.</p>' +
-      field('Hva skjedde', 'status', '', 'select', options(['Avslått', 'Trukket'], 'Avslått')) +
-      '<div class="actions"><span></span><span><button type="button" class="btn ghost" data-close>Avbryt</button> <button class="btn primary" type="submit">Lagre</button></span></div>',
-      function (form) { closeDrawer(); run('api_decline', { id: id, status: val(form, 'status') }, 'Lagret'); });
+    var s = byId('Søkere', id); if (!s) return;
+    var before = { status: s.status || 'Aktiv' };
+    s.status = 'Avslått'; sqPut('Søkere', { id: id, status: 'Avslått' });
+    var u = wfRun('avslag', [id]);
+    state.keepScroll = true; render();
+    toast(s.kortnavn + ' er avslått' + wfMsg(u), function () { sqUndo(id, before, u); });
   }
+  function stepNext(id) {
+    var s = byId('Søkere', id); if (!s) return;
+    var i = STEPS.indexOf(stepOf(s)), to = STEPS[i + 1]; if (!to) return;
+    var before = { steg: s.steg || STEPS[0] };
+    s.steg = to; sqPut('Søkere', { id: id, steg: to });
+    var u = wfRun('steg:' + to, [id]);
+    state.keepScroll = true; render();
+    toast(s.kortnavn + ' → ' + to + wfMsg(u), function () { sqUndo(id, before, u); });
+  }
+
+  // ---- v46: Søkere changes are shown at once and saved together ~1 s after the last click (like the deadline ticks).
+  // sqQ = the changes not sent yet ({s: Søkere rows, t: Oppgaver rows, del: task ids}); sqLatest = every change on the
+  // screen until all saves are done, put back after each save step so a click made meanwhile isn't undone on the screen.
+  var sqQ = null, sqChain = Promise.resolve(), sqLatest = { s: {}, t: {}, gone: {}, n: 0 };
+  function sqQueue() { var q = sqQ || (sqQ = { s: {}, t: {}, del: [] }); clearTimeout(q.timer); q.timer = setTimeout(sqFlush, 1000); return q; }
+  function sqPut(tab, row) {
+    var q = sqQueue(), k = tab === 'Søkere' ? 's' : 't';
+    q[k][row.id] = Object.assign(q[k][row.id] || {}, row);
+    sqLatest[k][row.id] = Object.assign(sqLatest[k][row.id] || {}, row);
+    if (k === 't') delete sqLatest.gone[row.id];
+  }
+  function sqDel(id) {
+    var q = sqQueue(); delete q.t[id]; delete sqLatest.t[id]; sqLatest.gone[id] = 1; q.del.push(id);
+    var l = state.d.Oppgaver, i = l.findIndex(function (x) { return x.id === id; }); if (i >= 0) l.splice(i, 1);
+  }
+  function sqKeep() {
+    Object.keys(sqLatest.s).forEach(function (id) { var x = byId('Søkere', id); if (x) Object.assign(x, sqLatest.s[id]); });
+    Object.keys(sqLatest.t).forEach(function (id) { var x = byId('Oppgaver', id); if (x) Object.assign(x, sqLatest.t[id]); else state.d.Oppgaver.push(Object.assign({}, sqLatest.t[id])); });
+    Object.keys(sqLatest.gone).forEach(function (id) { var l = state.d.Oppgaver, i = l.findIndex(function (x) { return x.id === id; }); if (i >= 0) l.splice(i, 1); });
+  }
+  function sqDone() { if (--sqLatest.n <= 0 && !sqQ) sqLatest = { s: {}, t: {}, gone: {}, n: 0 }; }
+  function sqFlush() {
+    var q = sqQ; if (!q) return sqChain;
+    sqQ = null; clearTimeout(q.timer); sqLatest.n++;
+    var vals = function (o) { return Object.keys(o).map(function (k) { return o[k]; }); };
+    var put = function (tab, rows, del) { return api('api_save', { tab: tab, rows: rows, remove: del || [] }).then(function (res) { applySave(tab, res, del); sqKeep(); }); };
+    sqChain = sqChain.then(function () {
+      var srows = vals(q.s), trows = vals(q.t);
+      return (srows.length ? put('Søkere', srows) : Promise.resolve())
+        .then(function () { return trows.length || q.del.length ? put('Oppgaver', trows, q.del) : null; })
+        .then(function () { sqDone(); state.keepScroll = true; render(); });
+    }).catch(function (e) { sqDone(); fail(e); return load(true); });   // a failed save: fetch the sheet again, so the cards show what is really saved
+    return sqChain;
+  }
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden' && sqQ) sqFlush(); });
+  // Angre: the applicant's old values back, and the applicant out of the tasks this click made or added to.
+  function sqUndo(sid, before, u) {
+    var s = byId('Søkere', sid); if (s) { Object.assign(s, before); sqPut('Søkere', Object.assign({ id: sid }, before)); }
+    (u ? u.touched : []).forEach(function (id) {
+      var t = byId('Oppgaver', id); if (!t) return;
+      if (t.gruppe === 'valgte') {
+        var rest = ids(t.personer).filter(function (x) { return x !== sid; });
+        if (rest.length) { t.personer = rest.join(','); sqPut('Oppgaver', { id: id, personer: t.personer }); } else sqDel(id);
+      } else if (t.prosjekt_id === sid) sqDel(id);
+    });
+    state.keepScroll = true; render(); toast('Angret');
+  }
+
+  // ---- v46: Automatikk rules (tab Automatikk): when something happens to applicants, make a task.
+  // Row: {id, omraade 'sokere', naar: 'steg:<step>' | 'opptak' | 'avslag' | 'start', aktiv, tittel, samlet ('ja' = one task
+  // for everyone, the applicants as ticks; 'nei' = one per applicant), mal_id (Maler), mottakere ('leder' | 'alle'),
+  // frist ('' | 'd' days | 'a' working days), frist_n, rekkefolge}. 'start' is run by the back end (the project is made there).
+  // A task made by a rule has kobling 'wf:<rule id>'; a shared one has gruppe 'valgte' with the ids in personer.
+  function wfRules(naar) {
+    return (state.d.Automatikk || []).filter(function (r) { return r.omraade === 'sokere' && (!naar || r.naar === naar) && (naar ? r.aktiv !== 'nei' && String(r.tittel || '').trim() : true); })
+      .sort(function (a, b) { return Number(a.rekkefolge || 0) - Number(b.rekkefolge || 0); });
+  }
+  function wfDue(r, from) {
+    var n = Number(r.frist_n) || 0;
+    if (r.frist === 'd') return addDays(from, n);
+    if (r.frist === 'a') { var d = from, left = n; while (left > 0) { d = addDays(d, 1); if (weekday(d) <= 5) left--; } return d; }
+    return '';
+  }
+  function wfNewId() { return 'w' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+  function wfRun(naar, who) {
+    var u = { touched: [], names: [] }, aar = today().slice(0, 4);
+    wfRules(naar).forEach(function (r) {
+      var frist = wfDue(r, today()), base = { tittel: String(r.tittel).trim(), kobling: 'wf:' + r.id, fase: 'Søknad', aar: aar, status: 'Ikke startet', type: 'oppgave', frist: frist, opprinnelig_frist: frist };
+      if (r.samlet !== 'nei') {
+        var t = state.d.Oppgaver.find(function (x) { return x.kobling === 'wf:' + r.id && x.gruppe === 'valgte' && openTask(x); });
+        if (t) {
+          var have = ids(t.personer), add = who.filter(function (x) { return have.indexOf(x) < 0; });
+          if (!add.length) return;
+          t.personer = have.concat(add).join(','); sqPut('Oppgaver', { id: t.id, personer: t.personer }); u.touched.push(t.id);
+        } else {
+          var row = Object.assign({ id: wfNewId(), gruppe: 'valgte', personer: who.join(',') }, base);
+          state.d.Oppgaver.push(Object.assign({}, row)); sqPut('Oppgaver', row); u.touched.push(row.id);
+        }
+      } else who.forEach(function (sid) {
+        var row1 = Object.assign({ id: wfNewId(), prosjekt_id: sid }, base);
+        state.d.Oppgaver.push(Object.assign({}, row1)); sqPut('Oppgaver', row1); u.touched.push(row1.id);
+      });
+      u.names.push('«' + base.tittel + '»');
+    });
+    return u;
+  }
+  function wfMsg(u) { return u && u.names.length ? ' · oppgave: ' + u.names.join(', ') : ''; }
+  function wfRuleOf(t) { var m = /^wf:(.+)$/.exec((t && t.kobling) || ''); return m ? byId('Automatikk', m[1]) : null; }
+  // The e-mail for one applicant (or project) on a rule's task: the rule's template filled in, to the leader
+  // (and the contact people when mottakere = 'alle' and it is a project).
+  function wfMailHref(r, x) {
+    if (!x || !x.epost) return '';
+    var m = r && r.mal_id ? byId('Maler', r.mal_id) : null, proj = byId('Prosjekter', x.id);
+    var v = { navn: x.leder || '', prosjekt: x.tittel || x.kortnavn || '', beskrivelse: x.maal || '', organisasjon: orgOf(x.leder), startdato: longDate(x.startdato || '') };
+    return mailto(x.epost, m ? fillTpl(m.emne, v) : '', m ? fillTpl(m.tekst, v) : '', r && r.mottakere === 'alle' && proj ? projCc(proj) : '');
+  }
+  function wfMailBtn(t, x) { var h = wfMailHref(wfRuleOf(t), x); return h ? '<a class="gt-mail" href="' + esc(h) + '" title="Skriv e-post til ' + esc(x.leder || x.kortnavn || '') + '" aria-label="Skriv e-post til ' + esc(x.kortnavn || '') + '">✉</a>' : ''; }
 
   // Progress step editor.
   function editStep(id) {
@@ -3832,7 +3966,7 @@
   function pageReview() {
     var d = state.d, year = today().slice(0, 4), done = state.reviewed || {};
     var list = d.Prosjekter.filter(function (p) { return ACTIVE.indexOf(p.fase) >= 0; }).sort(function (a, b) { return ACTIVE.indexOf(a.fase) - ACTIVE.indexOf(b.fase); });
-    var accepted = d.Søkere.filter(function (s) { return (s.status === 'Aktiv' || !s.status) && s.steg === 'Takket ja'; });
+    var accepted = [];   // v46: admitted applicants become projects by themselves on their start date (the daily run)
     var suggest = { '1. år': '2. år', '2. år': 'Avslutning', 'Avslutning': 'Arkivert' };
     var startDate = year + '-01-01';
 
@@ -4784,6 +4918,103 @@
   });
 
 
+  // ---- v46: Page: Automatikk (button on Søkere) ------------------------------------------------
+  // One place for what happens by itself: the applicant steps and the Søkere rules (stored here: Innstillinger.sokersteg
+  // and the Automatikk tab), and an overview of the activities' and projects' workflows, which stay where they are
+  // (each activity's task list, deadlines and checklists; the shared lists per type; Årsplan) with their own editors.
+  var AU_SAMLET = { ja: 'Én oppgave for alle', nei: 'Én per søker' }, AU_TO = { leder: 'Prosjektleder', alle: 'Leder + kontaktpersoner' }, AU_DUE = { '': 'Ingen frist', d: 'dager etter', a: 'arbeidsdager etter' };
+  function auWhen() {
+    var o = []; STEPS.slice(1, -1).forEach(function (st) { o.push(['steg:' + st, 'Flyttet til ' + st]); });
+    return o.concat([['opptak', 'Tatt opp i programmet'], ['avslag', 'Avslått'], ['start', 'Prosjektet starter (startdatoen)']]);
+  }
+  function pageAutomation() {
+    var d = state.d, ed = state.auSteps || (state.auSteps = STEPS.map(function (x) { return { old: x, name: x }; }));
+    var cnt = function (st) { return d.Søkere.filter(function (s) { return (s.status === 'Aktiv' || !s.status) && stepOf(s) === st; }).length; };
+    var steps = '<section class="panel"><h2>Søkere: stegene</h2><div class="au-steps">' + ed.map(function (x, i) {
+      var n = x.old ? cnt(x.old) : 0, note = i === ed.length - 1 ? 'tatt opp, venter på startdatoen' : i === ed.length - 2 ? 'har «Ta opp i programmet»' : '';
+      return '<div class="au-step"><span class="dm-m">' + (i + 1) + '.</span><input type="text" data-austep="' + i + '" value="' + esc(x.name) + '" aria-label="Steg ' + (i + 1) + '">' +
+        '<small class="dm-m">' + (n ? n + ' aktive' : '') + (n && note ? ' · ' : '') + esc(note) + '</small>' +
+        '<span class="row"><button type="button" class="btn small ghost" data-au="up|' + i + '"' + (i ? '' : ' disabled') + ' aria-label="Flytt opp">↑</button><button type="button" class="btn small ghost" data-au="down|' + i + '"' + (i < ed.length - 1 ? '' : ' disabled') + ' aria-label="Flytt ned">↓</button>' +
+        '<button type="button" class="btn small ghost" data-au="delstep|' + i + '"' + (ed.length > 2 ? '' : ' disabled') + ' aria-label="Slett steget">✕</button></span></div>';
+    }).join('') + '</div><div class="row wrap"><button type="button" class="btn small" data-au="addstep|">+ Nytt steg</button><button type="button" class="btn small primary" data-au="savesteps|">Lagre stegene</button>' +
+      (state.auDirty ? '<button type="button" class="btn small ghost" data-au="resetsteps|">Angre endringene</button>' : '') + '</div>' +
+      '<p class="empty">Det nest siste steget har «Ta opp i programmet». Det siste er søkerne som er tatt opp og blir prosjekter på startdatoen. Søkere i et steg som får nytt navn, flyttes med; søkere i et steg som slettes, flyttes til steget før.</p></section>';
+    var mals = d.Maler.slice().sort(function (a, b) { return String(a.navn).localeCompare(String(b.navn)); });
+    var sel = function (id, k, opts, cur) { return '<select data-auf="' + esc(id + '|' + k) + '" aria-label="' + esc(k) + '">' + opts.map(function (o) { return option(o[0], cur || '', o[1]); }).join('') + '</select>'; };
+    var pairs = function (o) { return Object.keys(o).map(function (k) { return [k, o[k]]; }); };
+    var rules = wfRules(null);
+    var ruleRows = rules.map(function (r) {
+      var whenOpts = auWhen(); if (!whenOpts.some(function (o) { return o[0] === r.naar; })) whenOpts.push([r.naar, (r.naar || '').replace(/^steg:/, 'Flyttet til ') + ' (steget finnes ikke)']);
+      var lab = function (t, html) { return '<label class="f"><span>' + t + '</span>' + html + '</label>'; };
+      return '<div class="au-rule' + (r.aktiv === 'nei' ? ' au-off' : '') + '"><div class="au-rh"><label class="check"><input type="checkbox" data-auf="' + esc(r.id) + '|aktiv"' + (r.aktiv !== 'nei' ? ' checked' : '') + '> På</label>' +
+          '<button type="button" class="btn small ghost" data-au="delrule|' + esc(r.id) + '" aria-label="Slett regelen">✕</button></div><div class="au-grid">' +
+        lab('Når', sel(r.id, 'naar', whenOpts, r.naar)) +
+        lab('Oppgave', '<input type="text" data-auf="' + esc(r.id) + '|tittel" value="' + esc(r.tittel || '') + '" placeholder="Tittel på oppgaven">') +
+        lab('Hvordan', sel(r.id, 'samlet', pairs(AU_SAMLET), r.samlet === 'nei' ? 'nei' : 'ja')) +
+        lab('E-postmal', sel(r.id, 'mal_id', [['', 'Ingen']].concat(mals.map(function (m) { return [m.id, m.navn + (m.spraak ? ' (' + m.spraak.toUpperCase() + ')' : '')]; })), r.mal_id)) +
+        lab('Til', sel(r.id, 'mottakere', pairs(AU_TO), r.mottakere || 'leder')) +
+        lab('Frist', '<span class="row">' + (r.frist ? '<input type="number" min="0" class="dl-n" data-auf="' + esc(r.id) + '|frist_n" value="' + esc(r.frist_n || '0') + '" aria-label="Antall">' : '') + sel(r.id, 'frist', pairs(AU_DUE), r.frist || '') + '</span>') +
+        '</div></div>';
+    }).join('');
+    var rulesHtml = '<section class="panel"><h2>Søkere: oppgaver som lages av seg selv</h2>' +
+      (rules.length ? '<div class="au-rules">' + ruleRows + '</div>' : '<div class="empty">Ingen regler ennå.</div>') +
+      '<div class="row wrap"><button type="button" class="btn small" data-au="addrule|">+ Ny regel</button></div>' +
+      '<p class="empty">«Én oppgave for alle» samler søkerne i én oppgave med en hake og ✉ per søker; nye søkere legges til så lenge den er åpen. ✉ åpner e-posten med malen fylt ut ({navn}, {prosjekt}, {startdato} …). «Prosjektet starter» kjøres av den daglige kjøringen om morgenen på startdatoen.</p></section>';
+    var series = d.Serier.filter(function (x) { return x.status !== 'arkivert'; }).sort(function (a, b) { return (a.type < b.type ? -1 : a.type > b.type ? 1 : 0) || String(a.navn).localeCompare(String(b.navn)); });
+    var types = series.map(function (x) { return x.type; }).filter(function (x, i, a) { return x && a.indexOf(x) === i; });
+    var acts = '<section class="panel"><h2>Aktiviteter</h2><div class="tablewrap"><table class="t"><thead><tr><th>Aktivitet</th><th>Type</th><th>Oppgaver</th><th>Frister</th><th>Sjekklister</th></tr></thead><tbody>' + series.map(function (x) {
+      return '<tr class="click" data-go="serie/' + esc(x.id) + '"><td class="strong">' + esc(x.navn) + '</td><td>' + esc(TYPE_NAMES[x.type] || x.type || '') + '</td><td>' + parseTaskList(x.oppgavemal).filter(function (y) { return !y.g; }).length + '</td><td>' + deadlineList(x).length + '</td><td>' + slTemplates(x).length + '</td></tr>';
+    }).join('') + '</tbody></table></div><div class="row wrap">' + types.map(function (ty) { return '<button type="button" class="btn small ghost" data-typelist="' + esc(ty) + '">Felles oppgaver: ' + esc(TYPE_NAMES[ty] || ty) + ' (' + parseTaskList(typeListText(ty)).filter(function (y) { return !y.g; }).length + ')</button>'; }).join('') + '</div>' +
+      '<p class="empty">Hver aktivitet har sin egen oppgaveliste, frister og sjekklister (åpne aktiviteten for å endre dem). «Felles oppgaver» gjelder alle aktiviteter av typen. Nye år får dem; eksisterende år med «Oppdater fra listen».</p></section>';
+    var proj = '<section class="panel"><h2>Prosjekter</h2><div class="row wrap"><a class="btn small" href="#progress">Årsplan (oppgavene for hver fase)</a><a class="btn small ghost" href="#arbeidsflyt">Arbeidsflyt (rekkefølgen oppgaver låses opp i)</a></div></section>';
+    return head('Automatikk', 'Stegene for søkerne og hva som skjer av seg selv') + steps + rulesHtml + acts + proj;
+  }
+  function auClick(el) {
+    var a = el.dataset.au.split('|'), ed = state.auSteps || [], i = Number(a[1]);
+    if (a[0] === 'up' && i > 0) { var x = ed.splice(i, 1)[0]; ed.splice(i - 1, 0, x); state.auDirty = 1; }
+    else if (a[0] === 'down' && i < ed.length - 1) { var y = ed.splice(i, 1)[0]; ed.splice(i + 1, 0, y); state.auDirty = 1; }
+    else if (a[0] === 'delstep' && ed.length > 2) { ed.splice(i, 1); state.auDirty = 1; }
+    else if (a[0] === 'addstep') { ed.splice(Math.max(0, ed.length - 1), 0, { old: '', name: 'Nytt steg' }); state.auDirty = 1; }
+    else if (a[0] === 'resetsteps') { state.auSteps = null; state.auDirty = 0; }
+    else if (a[0] === 'savesteps') { auSaveSteps(); return; }
+    else if (a[0] === 'addrule') { save('Automatikk', [{ id: wfNewId(), omraade: 'sokere', naar: 'avslag', aktiv: 'ja', tittel: '', samlet: 'ja', mal_id: '', mottakere: 'leder', frist: '', frist_n: '', rekkefolge: String((wfRules(null).length + 1) * 10) }]).then(function () { state.keepScroll = true; render(); }); return; }
+    else if (a[0] === 'delrule') { var rr = byId('Automatikk', a[1]); if (rr && window.confirm('Slette regelen «' + (rr.tittel || 'uten tittel') + '»? Oppgaver den allerede har laget, blir stående.')) save('Automatikk', [], [a[1]]).then(function () { state.keepScroll = true; render(); }); return; }
+    state.keepScroll = true; render();
+  }
+  document.addEventListener('input', function (e) { var el = e.target; if (el && el.dataset && el.dataset.austep !== undefined && state.auSteps) { state.auSteps[Number(el.dataset.austep)].name = el.value; state.auDirty = 1; } });
+  document.addEventListener('change', function (e) {
+    var el = e.target; if (!el || !el.dataset || !el.dataset.auf) return;
+    var a = el.dataset.auf.split('|'), row = { id: a[0] };
+    row[a[1]] = el.type === 'checkbox' ? (el.checked ? 'ja' : 'nei') : el.value.trim();
+    if (a[1] === 'frist' && row.frist && !(byId('Automatikk', a[0]) || {}).frist_n) row.frist_n = '2';
+    save('Automatikk', [row]).then(function () { toast('Lagret'); state.keepScroll = true; render(); });
+  });
+  // Saving the steps: the new list in Innstillinger, applicants in a renamed step follow it, applicants in a deleted
+  // step go to the step before (or the first), and rules for a renamed step follow it.
+  function auSaveSteps() {
+    var ed = state.auSteps || [], names = ed.map(function (x) { return String(x.name || '').trim(); });
+    if (names.some(function (n) { return !n; })) { toast('Alle stegene må ha et navn'); return; }
+    if (names.some(function (n, i) { return names.indexOf(n) !== i; })) { toast('To steg har samme navn'); return; }
+    var map = {}; ed.forEach(function (x) { if (x.old) map[x.old] = String(x.name).trim(); });
+    var moves = [], moved = 0;
+    state.d.Søkere.forEach(function (s) {
+      var cur = stepOf(s), to = map[cur];
+      if (to === undefined && STEPS.indexOf(cur) >= 0) {
+        for (var j = STEPS.indexOf(cur) - 1; j >= 0 && to === undefined; j--) to = map[STEPS[j]];
+        if (to === undefined) to = names[0];
+        if (s.status === 'Aktiv' || !s.status) moved++;
+      }
+      if (to !== undefined && to !== cur) moves.push({ id: s.id, steg: to });
+    });
+    if (moved && !window.confirm(moved + ' aktive søkere står i steg som slettes, og flyttes til steget før. Fortsette?')) return;
+    var rules = (state.d.Automatikk || []).filter(function (r) { var m = /^steg:(.+)$/.exec(r.naar || ''); return m && map[m[1]] !== undefined && map[m[1]] !== m[1]; })
+      .map(function (r) { return { id: r.id, naar: 'steg:' + map[r.naar.slice(5)] }; });
+    api('api_saveSettings', { sokersteg: JSON.stringify(names) }).then(function (st) { if (st) state.d.Innstillinger = st; })
+      .then(function () { return moves.length ? save('Søkere', moves) : null; })
+      .then(function () { return rules.length ? save('Automatikk', rules) : null; })
+      .then(function () { state.auSteps = null; state.auDirty = 0; toast('Stegene er lagret' + (moves.length ? ', ' + moves.length + ' søkere flyttet med' : '')); render(); }).catch(fail);
+  }
+
   // ---- Page: Arbeidsflyt (Mer → Arbeidsflyt) -------------------------------------------
   // A workflow is the tasks with the same "Gjelder" in one place: a phase of the Progress
   // template ("Mal"), one project, or this year's general tasks. Columns are steps:
@@ -5529,7 +5760,7 @@
   // ---- E-mail templates (Mer → E-postmaler) and the invite buttons ----------------------------
   // Maler tab: navn, type (foredragsholder | mentor | generell), spraak (no | en), emne, tekst.
   // Fields in {curly brackets} are filled in: {navn} {organisasjon} {arrangement} {dato} {tid} {sted} {prosjekt} {beskrivelse}.
-  var TPL_TYPES = { foredragsholder: 'Inviter foredragsholder', mentor: 'Inviter mentor', generell: 'Generell' };
+  var TPL_TYPES = { foredragsholder: 'Inviter foredragsholder', mentor: 'Inviter mentor', generell: 'Generell', soker: 'Søkere (avslag, opptak)' };   // v46: + soker
   var LANGS = { no: 'Norsk', en: 'English' };
   // v28 (1): the body is tidied before it is sent to the e-mail program: no spaces at the end of a line, no more than
   // one empty line in a row, no empty lines at the start or end. (Outlook classic showed extra gaps; it may also
@@ -6616,7 +6847,7 @@
   }
   // v36: on a pitch day the Prosjekter box lists this year's applicants on the Pitch step, without attendance buttons.
   function pitchApps(r) {
-    return state.d.Søkere.filter(function (a) { return (!r.aar || a.soknadsaar === r.aar) && (a.status === 'Aktiv' || !a.status) && stepOf(a) === 'Pitch'; })
+    return state.d.Søkere.filter(function (a) { return (!r.aar || a.soknadsaar === r.aar) && (a.status === 'Aktiv' || !a.status) && stepOf(a) === pitchStep(); })
       .sort(function (a, b) { return String(a.kortnavn || '').localeCompare(String(b.kortnavn || ''), 'nb', { numeric: true }); });
   }
   function pitchAppsPanel(r) {
@@ -8101,7 +8332,8 @@
     }
     if (ds.deldoc) { save('Dokumenter', [], [ds.deldoc]).then(render); return; }
     if (ds.view) { store(VIEW_KEY, ds.view); render(); return; }
-    if (ds.step) { var s = byId('Søkere', ds.step); var i = STEPS.indexOf(stepOf(s)); save('Søkere', [{ id: s.id, steg: STEPS[i + 1] }]).then(render); return; }
+    if (ds.step) { stepNext(ds.step); return; }   // v46: at once, saved in the background
+    if (ds.au) { auClick(el); return; }   // v46: Automatikk
     if (ds.editApplicant) { editApplicant(ds.editApplicant); return; }
     if (ds.admit) { admit(ds.admit); return; }
     if (ds.decline) { decline(ds.decline); return; }

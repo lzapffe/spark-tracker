@@ -3,6 +3,23 @@
 All notable changes to SPARK-tracker, newest first. Dates are when the version was built.
 "Page" = the files in this repository; "back end" = `Kode.gs` in Apps Script.
 
+## v46 – 14 December 2026 (page + back end)
+
+### Added
+- **Automatikk** page (a quiet button on Søkere, next to the year): the applicant **steps** can be renamed, moved, added and deleted (applicants in a renamed step follow it; in a deleted step they go to the step before), and **rules** for tasks that are made by themselves: when an applicant is moved to a step, taken in, declined, or when the project starts. Each rule: on/off, task title, one task for everyone or one per applicant, e-mail template, to the project leader (or leader + contact people), deadline (none / days / working days). Also an overview of the activities' workflows (task lists, deadlines, checklists, shared lists per type) and links to Årsplan and Arbeidsflyt.
+- **Tasks from rules:** "Send avslag" (when declined) and "Send beskjed om opptak" (when taken in): one task with a tick and a **✉** per applicant that opens the e-mail with the template filled in. New applicants are added while it is open.
+- **E-mail templates "Avslag" and "Opptak"** (type Søkere) to fill in under E-post.
+
+### Changed
+- **Søkere board is fast:** "→ next step", Avslå and Ta opp move the card at once; the changes are saved together about a second after the last click. The message has **Angre**. If a save fails, the page fetches the sheet again.
+- **Avslå is one click** (Avslått). Trukket is set under Åpne → Status.
+- **"Ta opp i programmet"** is only on cards in the step before the last (Rektoratets vedtak). It asks for the start date and moves the card to the last step, **"Tatt opp"** (was "Takket ja"), which shows "starter <dato>" and "Endre startdato". The project is made **on the start date** by the daily run (a start date today or earlier: at once), so it is not among the projects before. The applicant form has a Startdato field.
+- The new-year review no longer lists applicants who said yes (they become projects by themselves).
+- Fixed: editing the v45 task "Send honorar til administrasjonen" in the task form removed its link to the Honorar column.
+
+### Back end (Kode.gs)
+- New column `Søkere.startdato`, new tab `Automatikk`, new setting `sokersteg` (run `setup` once). `migrateV46_`: Takket ja → Tatt opp (start date 1 January after the application year), the templates and the two rules. Daily run: `admitStarted_`. `api_admit` also runs the "Prosjektet starter" rules and does nothing for an applicant that is already a project.
+
 ## v45 – 7 December 2026 (page + back end)
 
 ### Added

@@ -1190,3 +1190,16 @@ table.ag tr.ag-food td { padding-top: 1px; padding-bottom: 1px; border-top: 0; f
 .ea-note { width: 100%; } .ea-note textarea { min-height: 64px; }
 .ea-steps a.on { background: color-mix(in srgb, var(--done) 14%, var(--card)); border-color: var(--done); color: var(--done); font-weight: 600; }
 .ea-next.on { border-style: solid; border-color: var(--done); background: color-mix(in srgb, var(--done) 8%, var(--card)); }
+
+/* v46: Automatikk page (applicant steps and rules) */
+.au-steps { display: grid; gap: 6px; margin-bottom: 8px; }
+.au-step { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.au-step input[type="text"] { flex: 1 1 200px; min-width: 0; }
+.au-step small { flex: 0 1 auto; }
+.au-rules { display: grid; gap: 10px; margin-bottom: 8px; }
+.au-rule { border: 1px solid var(--line); border-radius: var(--r-s); padding: 8px 10px; }
+.au-rh { display: flex; justify-content: space-between; align-items: center; }
+.au-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 6px 12px; }
+.au-grid .f { margin: 0; }
+.au-grid select, .au-grid input[type="text"] { width: 100%; min-width: 0; }
+.au-off .au-grid { opacity: .55; }
