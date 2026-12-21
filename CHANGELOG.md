@@ -3,6 +3,17 @@
 All notable changes to SPARK-tracker, newest first. Dates are when the version was built.
 "Page" = the files in this repository; "back end" = `Kode.gs` in Apps Script.
 
+## v47 – 21 December 2026 (page only)
+
+### Changed
+- **Automatikk** is also in the **Mer** menu.
+- **"Ta opp i programmet"** on the Søkere board is orange (main button). It is still only on cards in the step before the last (Rektoratets vedtak).
+- **One table under the Søkere board: "Alle søknader <år>"** replaces "Avsluttet <år>" and "Søknadsrunden <år>". It lists every applicant of the chosen year: Prosjekt, Fakultet, Prosjektleder, Steg (where they are now, or where they stopped) and Utfall (Underveis / Tatt opp, with start date / Avslått / Trukket), with a count line on top. Ongoing first, then taken in, then declined and withdrawn. A row opens the applicant, or the project once it exists. Merknader is no longer a column; it is in the applicant form.
+- **✉ (Åpne i e-post):** an empty line in a template is sent as a line holding a no-break space, so Outlook classic shows one normal blank line instead of a paragraph gap plus a line.
+
+### Added
+- **"Tips for Outlook"** button at the bottom of the E-post page: Ctrl+A then Ctrl+Shift+N gives the text the normal style (Enter works as usual), Shift+Enter gives a new line without a gap, and the space Outlook adds at the end of each line is not seen by the recipient.
+
 ## v46 – 14 December 2026 (page + back end)
 
 ### Added
