@@ -284,7 +284,7 @@
     // v30 (the menu): Faser are tabs on Prosjekter, Måned og år + Frister are Kalender, Søk is the box in the bar,
     // Arbeidsflyt opens from Årsplan. The old addresses (#fase/…, #maned, #frister, #sok, #arbeidsflyt) still work.
     ['hendelser', 'Aktiviteter'], ['kalender', 'Kalender'], ['innboks', 'Innboks'],
-    ['Mer', [['personer', 'Personer'], ['kunnskap', 'Kunnskapsbank'], ['progress', 'Årsplan'], ['statistikk', 'Statistikk'], ['budsjett', 'Budsjett'], ['maler', 'E-post'], ['innstillinger', 'Innstillinger']]]
+    ['Mer', [['personer', 'Personer'], ['kunnskap', 'Kunnskapsbank'], ['progress', 'Årsplan'], ['statistikk', 'Statistikk'], ['budsjett', 'Budsjett'], ['maler', 'E-post'], ['automatikk', 'Automatikk'], ['innstillinger', 'Innstillinger']]]   // v47: + Automatikk
   ];
   function renderNav() {
     var d = state.d;
@@ -714,7 +714,6 @@
     var years = Array.from(new Set(d.Søkere.map(function (s) { return s.soknadsaar; }).concat([today().slice(0, 4)]).filter(Boolean))).sort().reverse();
     var inYear = d.Søkere.filter(function (s) { return s.soknadsaar === year; });
     var active = inYear.filter(function (s) { return s.status === 'Aktiv' || !s.status; });
-    var closed = inYear.filter(function (s) { return s.status && s.status !== 'Aktiv'; });
     var tools = '<select id="fSyear">' + options(years, year) + '</select><a class="btn ghost" href="#automatikk">Automatikk</a><button class="btn primary" data-act="newapplicant">Ny søker</button>';   // v46
 
     var board = '<div class="board">' + STEPS.map(function (st) {
@@ -722,19 +721,14 @@
       return '<div class="col"><h3>' + st + ' <span>' + l.length + '</span></h3>' + l.map(applicantCard).join('') + '</div>';
     }).join('') + '</div>';
 
-    return head('Søkere', 'Søknadsår ' + esc(year) + ' · ' + active.length + ' aktive', tools) + board +
-      '<section class="panel"><h2>Avsluttet ' + esc(year) + '</h2>' +
-      (closed.length ? '<div class="tablewrap"><table class="t"><tr><th>Søker</th><th>Status</th><th>Fakultet</th><th>Prosjektleder</th><th>Merknader</th></tr>' + closed.map(function (s) {
-        var go = s.status === 'Opptatt' && byId('Prosjekter', s.id) ? ' class="click" data-go="prosjekt/' + esc(s.id) + '"' : ' class="click" data-edit-applicant="' + esc(s.id) + '"';
-        return '<tr' + go + '><td class="strong">' + esc(s.kortnavn) + '</td><td><span class="chip ' + (s.status === 'Opptatt' ? 'c-done' : 'c-na') + '">' + esc(s.status) + '</span></td><td>' + esc(s.fakultet) + '</td><td>' + (s.leder ? personLink(s.leder) : '') + '</td><td>' + esc(s.merknader) + '</td></tr>';
-      }).join('') + '</table></div>' : '<div class="empty">Ingen ennå.</div>') + '</section>';
+    return head('Søkere', 'Søknadsår ' + esc(year) + ' · ' + active.length + ' aktive', tools) + board;   // v47: Avsluttet moved into Alle søknader
   }
   function applicantCard(s) {
     var i = STEPS.indexOf(stepOf(s)), last = STEPS.length - 1;
     var open = state.d.Oppgaver.filter(function (t) { return t.prosjekt_id === s.id && openTask(t); }).length;
     // v46: "→ next step" up to the decision step, which has "Ta opp i programmet"; the last step shows the start date.
     var main = i === last ? '<span class="chip c-done">' + (s.startdato ? 'starter ' + esc(fmtDate(s.startdato)) : 'startdato mangler') + '</span><button class="btn small ghost" data-admit="' + esc(s.id) + '">Endre startdato</button>' :
-      i === last - 1 ? '<button class="btn small" data-admit="' + esc(s.id) + '">Ta opp i programmet</button>' :
+      i === last - 1 ? '<button class="btn small primary" data-admit="' + esc(s.id) + '">Ta opp i programmet</button>' :
       '<button class="btn small" data-step="' + esc(s.id) + '">→ ' + esc(STEPS[i + 1]) + '</button>';
     return '<div class="acard"><b>' + esc(s.kortnavn) + '</b><div class="empty">' + esc([s.fakultet, s.leder].filter(Boolean).join(' · ')) + (open ? ' · ' + open + ' oppgaver' : '') + '</div>' +
       '<div class="row">' + main + '<button class="btn small" data-edit-applicant="' + esc(s.id) + '">Åpne</button></div>' +
@@ -4178,13 +4172,26 @@
   // ---- Page: Status ------------------------------------------------------------
   // v23: the Status page is gone. Its project parts are on Prosjekter and Statistikk; these two panels moved.
   // Søknadsrunden (this year's applicants per step) → bottom of Søkere.
-  function applicantRoundPanel() {
-    var d = state.d, year = today().slice(0, 4);
+  function applicantRoundPanel() {   // v47: "Alle søknader <år>" = every applicant of the year in one table (replaces Avsluttet + Søknadsrunden)
+    var d = state.d, year = state.filters.syear || today().slice(0, 4), last = STEPS.length - 1;
     var apps = d.Søkere.filter(function (s) { return s.soknadsaar === year; });
-    var openApps = apps.filter(function (s) { return !s.status || s.status === 'Aktiv'; });
-    return '<section class="panel"><h2>Søknadsrunden ' + year + '</h2><div class="tablewrap"><table class="t"><tr><th>Steg</th><th>Antall</th></tr>' +
-      STEPS.map(function (st) { return '<tr><td>' + st + '</td><td>' + openApps.filter(function (s) { return (stepOf(s)) === st; }).length + '</td></tr>'; }).join('') +
-      ['Opptatt', 'Avslått', 'Trukket'].map(function (st) { return '<tr><td>' + st + '</td><td>' + apps.filter(function (s) { return s.status === st; }).length + '</td></tr>'; }).join('') + '</table></div></section>';
+    var act = function (s) { return !s.status || s.status === 'Aktiv'; };
+    var admitted = function (s) { return s.status === 'Opptatt' || (act(s) && STEPS.indexOf(stepOf(s)) === last); };
+    var rank = function (s) { return (admitted(s) ? 1 : act(s) ? 0 : 2) * 100 + STEPS.indexOf(stepOf(s)); };
+    apps.sort(function (a, b) { return rank(a) - rank(b) || String(a.kortnavn).localeCompare(String(b.kortnavn)); });
+    var n = function (f) { return apps.filter(f).length; };
+    var tr = n(function (s) { return s.status === 'Trukket'; });
+    var sum = apps.length + ' søkere · ' + n(function (s) { return act(s) && !admitted(s); }) + ' underveis · ' + n(admitted) + ' tatt opp · ' + n(function (s) { return s.status === 'Avslått'; }) + ' avslått' + (tr ? ' · ' + tr + ' trukket' : '');
+    var utfall = function (s) {
+      if (admitted(s)) return 'Tatt opp' + (s.status !== 'Opptatt' && s.startdato ? ', starter ' + esc(fmtDate(s.startdato)) : '');
+      if (!act(s)) return esc(s.status);
+      return 'Underveis';
+    };
+    return '<section class="panel"><h2>Alle søknader ' + esc(year) + '</h2>' +
+      (apps.length ? '<p class="muted-link">' + sum + '</p><div class="tablewrap"><table class="t"><tr><th>Prosjekt</th><th>Fakultet</th><th>Prosjektleder</th><th>Steg</th><th>Utfall</th></tr>' + apps.map(function (s) {
+        var go = s.status === 'Opptatt' && byId('Prosjekter', s.id) ? ' class="click" data-go="prosjekt/' + esc(s.id) + '"' : ' class="click" data-edit-applicant="' + esc(s.id) + '"';
+        return '<tr' + go + '><td class="strong">' + esc(s.kortnavn) + '</td><td>' + esc(s.fakultet) + '</td><td>' + (s.leder ? personLink(s.leder) : '') + '</td><td>' + esc(stepOf(s)) + '</td><td>' + utfall(s) + '</td></tr>';
+      }).join('') + '</table></div>' : '<div class="empty">Ingen søknader ennå.</div>') + '</section>';
   }
   // Data og filer (open the sheet, Excel, CSV per tab) → bottom of Innstillinger.
   function dataFilesPanel() {
@@ -5767,10 +5774,18 @@
   // add its own spacing when it turns the text into its format, which SPARK can't control.)
   function tidyBody(t) { return String(t || '').replace(/\r\n?/g, '\n').replace(/[ \t\u00a0]+$/gm, '').replace(/\n{3,}/g, '\n\n').replace(/^\n+|\n+$/g, ''); }
   function mailto(to, subject, body, cc) {
-    body = tidyBody(body); subject = String(subject || '').replace(/\s+/g, ' ').trim();
+    body = tidyBody(body).replace(/^$/gm, '\u00a0'); subject = String(subject || '').replace(/\s+/g, ' ').trim();   // v47: an empty line holds a no-break space, so Outlook shows one normal blank line (not a paragraph gap + a line)
     var enc = function (s) { return encodeURIComponent(String(s || '').replace(/\r?\n/g, '\r\n')); };
     var addr = function (s) { return encodeURIComponent(s || '').replace(/%40/g, '@').replace(/%2C/g, ','); };
     return 'mailto:' + addr(to) + '?' + (cc ? 'cc=' + addr(cc) + '&' : '') + 'subject=' + enc(subject) + '&body=' + enc(body);
+  }
+  // v47: help pop-up on the E-post page (Outlook classic tested 21 Dec).
+  function outlookTips() {
+    openDrawer('<h2>Tips for Outlook</h2><p><b>Etter at du har åpnet e-posten i Outlook</b></p><ul>' +
+      '<li>Trykk <b>Ctrl+A</b> og så <b>Ctrl+Shift+N</b>. Da får teksten vanlig format, og Enter fungerer som ellers.</li>' +
+      '<li><b>Shift+Enter</b> gir ny linje uten ekstra mellomrom.</li>' +
+      '<li>Mellomrommet på slutten av hver linje legger Outlook inn selv. Mottakeren ser det ikke.</li></ul>' +
+      '<div class="addrow"><button type="button" class="btn" data-close>Lukk</button></div>', function () { closeDrawer(); });
   }
   function copyText(text, msg) {   // v42: msg = the toast instead of "Kopiert"
     var done = function () { toast(msg || 'Kopiert'); };
@@ -5841,7 +5856,7 @@
       types.map(function (t) { return group(typeAll(t), list.filter(function (m) { return oldType(m) === t; })); }).join('') +
       acts.map(function (r) { return group(actName(r), list.filter(function (m) { return tplRoots(m).indexOf(r) >= 0; })); }).join('');
     return bar + (body || '<div class="panel empty">Ingen maler' + (q || where || lang ? ' som passer.' : ' ennå.') + '</div>') +
-      '<p class="empty">«Åpne i e-post» lager et utkast i e-postprogrammet ditt, «Kopier» legger teksten på utklippstavlen. Felt i {krøllparenteser} fylles ut: {navn}, {organisasjon}, {arrangement}, {dato}, {tid}, {sted}, {prosjekt}, {beskrivelse}, og for pitch {pitchtid} og {tidsplan}.</p>';
+      '<p class="empty">«Åpne i e-post» lager et utkast i e-postprogrammet ditt, «Kopier» legger teksten på utklippstavlen. Felt i {krøllparenteser} fylles ut: {navn}, {organisasjon}, {arrangement}, {dato}, {tid}, {sted}, {prosjekt}, {beskrivelse}, og for pitch {pitchtid} og {tidsplan}. <button type="button" class="btn small ghost" data-act="outlooktips">Tips for Outlook</button></p>';   // v47: + Tips for Outlook
   }
 
   // Mottakere: pick groups, get "Navn <epost>; …" to paste into Outlook. Duplicates are removed.
@@ -8483,6 +8498,7 @@
       case 'mergego': mergePeople(Object.keys(state.mergeSel || {}).filter(function (k) { return state.mergeSel[k]; })); break;
       case 'newnote': editNote(null); break;
       case 'csv': downloadCsv($('csvTab').value); break;
+      case 'outlooktips': outlookTips(); break;   // v47
       case 'editseries': editSeries(ds.id); break;
       case 'editvalg': editListSetting('valg'); break;   // v28
       case 'editkomp': editListSetting('komp'); break;   // v28
